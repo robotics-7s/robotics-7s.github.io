@@ -1,0 +1,68 @@
+/* مكتبة الرسومات المشتركة لكتب الروبوت. كل رسم بمقاس 240×180 */
+window.ART = (() => {
+const S = (b, vb = '0 0 240 180') => `<svg viewBox="${vb}" xmlns="http://www.w3.org/2000/svg" role="img" aria-hidden="true">${b}</svg>`;
+const shadow = (cx = 120, cy = 168, rx = 70) => `<ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="8" fill="rgba(0,0,0,.18)"/>`;
+return {
+robot: S(`${shadow()}<line x1="120" y1="14" x2="120" y2="30" stroke="#0d1b2a" stroke-width="4"/><circle cx="120" cy="12" r="7" fill="#ffc928"/>
+<rect x="78" y="28" width="84" height="58" rx="18" fill="#e8eefb"/><rect x="78" y="62" width="84" height="24" rx="12" fill="#cdd8ee"/>
+<rect x="90" y="40" width="60" height="30" rx="12" fill="#0d1b2a"/><circle cx="106" cy="55" r="7" fill="#5ee3ff"/><circle cx="134" cy="55" r="7" fill="#5ee3ff"/>
+<rect x="84" y="92" width="72" height="56" rx="14" fill="#ffffff"/><rect x="84" y="126" width="72" height="22" rx="10" fill="#dbe4f5"/>
+<circle cx="120" cy="114" r="10" fill="#ffc928"/><rect x="56" y="98" width="22" height="44" rx="11" fill="#e8eefb"/><rect x="162" y="98" width="22" height="44" rx="11" fill="#e8eefb"/>
+<rect x="92" y="148" width="20" height="18" rx="6" fill="#0d1b2a"/><rect x="128" y="148" width="20" height="18" rx="6" fill="#0d1b2a"/>`),
+mbot: S(`${shadow(120,160,80)}<rect x="44" y="70" width="152" height="70" rx="16" fill="#1d4ed8"/><rect x="44" y="108" width="152" height="32" rx="14" fill="#1e3a8a"/>
+<rect x="58" y="78" width="96" height="40" rx="8" fill="#22c55e"/><circle cx="70" cy="90" r="4" fill="#fff"/><circle cx="84" cy="90" r="4" fill="#ff4d6d"/><rect x="96" y="86" width="44" height="22" rx="4" fill="#14532d"/>
+<rect x="160" y="54" width="44" height="26" rx="8" fill="#e5e7eb"/><circle cx="172" cy="67" r="9" fill="#9ca3af"/><circle cx="192" cy="67" r="9" fill="#9ca3af"/><circle cx="172" cy="67" r="4" fill="#111"/><circle cx="192" cy="67" r="4" fill="#111"/>
+<circle cx="74" cy="142" r="22" fill="#111827"/><circle cx="74" cy="142" r="9" fill="#9ca3af"/><circle cx="166" cy="142" r="22" fill="#111827"/><circle cx="166" cy="142" r="9" fill="#9ca3af"/>`),
+arm: S(`${shadow(110,168,60)}<rect x="70" y="140" width="80" height="26" rx="8" fill="#334155"/><rect x="92" y="118" width="36" height="26" rx="6" fill="#f97316"/>
+<rect x="100" y="56" width="22" height="72" rx="10" fill="#fb923c" transform="rotate(-18 111 120)"/><circle cx="111" cy="122" r="12" fill="#1f2937"/>
+<rect x="120" y="40" width="80" height="20" rx="10" fill="#fb923c" transform="rotate(14 128 50)"/><circle cx="128" cy="50" r="11" fill="#1f2937"/>
+<rect x="190" y="58" width="10" height="34" rx="4" fill="#475569"/><path d="M186 92h18l-4 18h-10z" fill="#475569"/><rect x="170" y="134" width="40" height="30" rx="4" fill="#ffc928"/>`),
+vacuum: S(`<rect x="0" y="130" width="240" height="50" fill="#e7d3b5"/><ellipse cx="120" cy="138" rx="74" ry="14" fill="rgba(0,0,0,.18)"/>
+<ellipse cx="120" cy="120" rx="76" ry="26" fill="#f3f4f6"/><ellipse cx="120" cy="112" rx="76" ry="26" fill="#ffffff"/><ellipse cx="120" cy="110" rx="34" ry="11" fill="#d1d5db"/><circle cx="120" cy="108" r="5" fill="#22c55e"/>
+<path d="M50 112q70 24 140 0" stroke="#9ca3af" stroke-width="3" fill="none"/>`),
+drone: S(`${shadow(120,166,50)}<rect x="94" y="74" width="52" height="30" rx="12" fill="#0f172a"/><circle cx="120" cy="104" r="8" fill="#38bdf8"/>
+<line x1="96" y1="80" x2="54" y2="58" stroke="#334155" stroke-width="6"/><line x1="144" y1="80" x2="186" y2="58" stroke="#334155" stroke-width="6"/><line x1="96" y1="98" x2="54" y2="118" stroke="#334155" stroke-width="6"/><line x1="144" y1="98" x2="186" y2="118" stroke="#334155" stroke-width="6"/>
+${[[54,54],[186,54],[54,118],[186,118]].map(([x,y])=>`<ellipse cx="${x}" cy="${y}" rx="30" ry="6" fill="rgba(148,163,184,.6)"/><circle cx="${x}" cy="${y}" r="5" fill="#0f172a"/>`).join('')}
+<rect x="104" y="124" width="32" height="26" rx="4" fill="#d97706"/>`),
+car: S(`<rect x="0" y="142" width="240" height="38" fill="#475569"/><rect x="20" y="158" width="30" height="5" fill="#fff"/><rect x="100" y="158" width="30" height="5" fill="#fff"/><rect x="180" y="158" width="30" height="5" fill="#fff"/>
+<path d="M40 122q6-34 40-38h64q26 2 40 38z" fill="#06b6d4"/><rect x="30" y="112" width="166" height="30" rx="12" fill="#0891b2"/><path d="M84 92h54q14 2 22 22H74q2-20 10-22z" fill="#cffafe"/>
+<circle cx="72" cy="142" r="15" fill="#111"/><circle cx="160" cy="142" r="15" fill="#111"/><rect x="100" y="70" width="26" height="12" rx="4" fill="#111"/>
+<path d="M200 110q14 12 0 26M210 102q22 20 0 42" stroke="#ffc928" stroke-width="4" fill="none"/>`),
+medic: S(`${shadow()}<rect x="70" y="30" width="100" height="120" rx="26" fill="#ffffff"/><rect x="70" y="110" width="100" height="40" rx="20" fill="#e2e8f0"/>
+<rect x="84" y="44" width="72" height="44" rx="14" fill="#0f172a"/><path d="M104 66q16 12 32 0" stroke="#5ee3ff" stroke-width="5" fill="none" stroke-linecap="round"/>
+<rect x="112" y="96" width="16" height="40" rx="3" fill="#ef4444"/><rect x="100" y="108" width="40" height="16" rx="3" fill="#ef4444"/>`),
+fan: S(`${shadow(120,168,40)}<rect x="112" y="96" width="16" height="64" rx="6" fill="#94a3b8"/><ellipse cx="120" cy="162" rx="40" ry="8" fill="#64748b"/>
+<circle cx="120" cy="66" r="52" fill="none" stroke="#94a3b8" stroke-width="5"/><path d="M120 66q-6-40 20-40q8 30-20 40zM120 66q40-6 40 20q-30 8-40-20zM120 66q6 40-20 40q-8-30 20-40zM120 66q-40 6-40-20q30-8 40 20z" fill="#38bdf8"/><circle cx="120" cy="66" r="9" fill="#334155"/>`),
+lamp: S(`${shadow(120,168,40)}<rect x="112" y="80" width="16" height="80" rx="6" fill="#64748b"/><ellipse cx="120" cy="162" rx="40" ry="8" fill="#334155"/><path d="M70 82l20-60h60l20 60z" fill="#ffc928"/><path d="M90 22h60" stroke="#d97706" stroke-width="4"/>`),
+eye: S(`<ellipse cx="120" cy="90" rx="96" ry="56" fill="#ffffff" stroke="#0d1b2a" stroke-width="5"/><circle cx="120" cy="90" r="36" fill="#0ea5e9"/><circle cx="120" cy="90" r="16" fill="#0d1b2a"/><circle cx="108" cy="78" r="7" fill="#fff"/>`),
+chip: S(`<rect x="66" y="36" width="108" height="108" rx="14" fill="#0f172a"/><rect x="88" y="58" width="64" height="64" rx="8" fill="#22c55e"/>
+${[0,1,2,3,4].map(i=>`<rect x="${76+i*20}" y="18" width="8" height="18" fill="#fbbf24"/><rect x="${76+i*20}" y="144" width="8" height="18" fill="#fbbf24"/><rect x="48" y="${46+i*20}" width="18" height="8" fill="#fbbf24"/><rect x="174" y="${46+i*20}" width="18" height="8" fill="#fbbf24"/>`).join('')}
+<path d="M104 90h32M120 74v32" stroke="#0f172a" stroke-width="6" stroke-linecap="round"/>`),
+motor: S(`${shadow(120,166,64)}<circle cx="120" cy="96" r="62" fill="#111827"/><circle cx="120" cy="96" r="40" fill="#6b7280"/><circle cx="120" cy="96" r="14" fill="#ffc928"/>
+${[0,60,120,180,240,300].map(a=>`<rect x="116" y="58" width="8" height="24" rx="3" fill="#374151" transform="rotate(${a} 120 96)"/>`).join('')}`),
+tablet: S(`${shadow(120,168,80)}<rect x="30" y="22" width="180" height="138" rx="18" fill="#0f172a"/><rect x="42" y="34" width="156" height="114" rx="8" fill="#e0f2fe"/>
+<rect x="42" y="118" width="156" height="30" fill="#bae6fd"/>${[0,1,2,3].map(i=>`<rect x="${52+i*36}" y="124" width="30" height="18" rx="5" fill="${['#ffc928','#3b82f6','#f97316','#22c55e'][i]}"/>`).join('')}
+<circle cx="96" cy="82" r="20" fill="#f59e0b"/><circle cx="90" cy="78" r="4" fill="#0f172a"/><circle cx="104" cy="78" r="4" fill="#0f172a"/><path d="M88 90q8 6 16 0" stroke="#0f172a" stroke-width="3" fill="none"/><path d="M150 60l10 18 20 2-15 13 5 20-20-11-18 11 5-20-15-13 20-2z" fill="#ffc928"/>`),
+blocks: S(`${[['#ffc928','عند البدء',30],['#3b82f6','تحرّك',70],['#3b82f6','استدر',110],['#f97316','انتهى',150]].map(([c,t,y],i)=>`<path d="M40 ${y-28}h30l6 6h20l6-6h98v32h-98l-6 6h-20l-6-6h-30z" fill="${c}"/><text x="196" y="${y-6}" text-anchor="end" font-size="18" font-weight="700" fill="#0d1b2a" font-family="Tajawal,sans-serif">${t}</text>`).join('')}`),
+maze: S(`<rect x="20" y="10" width="200" height="160" rx="10" fill="#fff7e0"/><path d="M40 30h160v40H80v40h120v40H40" stroke="#1d4ed8" stroke-width="14" fill="none" stroke-linejoin="round"/>
+<circle cx="40" cy="150" r="12" fill="#22c55e"/><path d="M190 18l14 12-14 12z" fill="#e11d48"/>`),
+led: S(`<circle cx="120" cy="70" r="40" fill="#ffc928" opacity=".35"/><path d="M96 82a24 24 0 1 1 48 0v26H96z" fill="#ef4444"/><rect x="92" y="106" width="56" height="12" rx="3" fill="#b91c1c"/><rect x="104" y="118" width="6" height="50" fill="#9ca3af"/><rect x="130" y="118" width="6" height="40" fill="#9ca3af"/>`),
+speaker: S(`<path d="M50 70h36l40-34v108l-40-34H50z" fill="#334155"/><path d="M150 66q20 24 0 48M168 50q36 40 0 80M186 36q50 54 0 108" stroke="#0b5fd6" stroke-width="7" fill="none" stroke-linecap="round"/>`),
+box: S(`${shadow()}<rect x="76" y="20" width="88" height="66" rx="4" fill="#c08a4e"/><rect x="76" y="20" width="88" height="10" fill="#a36f37"/><circle cx="102" cy="52" r="10" fill="#fff"/><circle cx="138" cy="52" r="10" fill="#fff"/><circle cx="102" cy="52" r="4" fill="#0d1b2a"/><circle cx="138" cy="52" r="4" fill="#0d1b2a"/><path d="M104 72h32" stroke="#6b4423" stroke-width="4"/>
+<rect x="70" y="92" width="100" height="62" rx="4" fill="#d29a5c"/><rect x="40" y="98" width="28" height="12" rx="3" fill="#c08a4e"/><rect x="172" y="98" width="28" height="12" rx="3" fill="#c08a4e"/>
+<circle cx="96" cy="120" r="7" fill="#ef4444"/><circle cx="120" cy="120" r="7" fill="#22c55e"/><circle cx="144" cy="120" r="7" fill="#3b82f6"/><rect x="84" y="154" width="22" height="12" fill="#6b4423"/><rect x="134" y="154" width="22" height="12" fill="#6b4423"/>`),
+traffic: S(`${shadow(120,170,30)}<rect x="114" y="110" width="12" height="58" fill="#475569"/><rect x="88" y="10" width="64" height="110" rx="14" fill="#1f2937"/><circle cx="120" cy="36" r="13" fill="#ef4444"/><circle cx="120" cy="66" r="13" fill="#fbbf24"/><circle cx="120" cy="96" r="13" fill="#22c55e"/>`),
+bug: S(`<ellipse cx="120" cy="100" rx="40" ry="50" fill="#16a34a"/><path d="M120 54v96" stroke="#14532d" stroke-width="4"/><circle cx="120" cy="50" r="20" fill="#14532d"/><circle cx="112" cy="46" r="4" fill="#fff"/><circle cx="128" cy="46" r="4" fill="#fff"/>
+<path d="M82 80l-30-10M80 104h-34M84 128l-28 16M158 80l30-10M160 104h34M156 128l28 16M110 32l-10-18M130 32l10-18" stroke="#14532d" stroke-width="5" stroke-linecap="round"/>
+<circle cx="190" cy="40" r="26" fill="none" stroke="#0b5fd6" stroke-width="8"/><path d="M172 58l-18 18" stroke="#0b5fd6" stroke-width="10" stroke-linecap="round"/>`),
+steps: S(`${[0,1,2,3].map(i=>`<rect x="${30+i*46}" y="${126-i*30}" width="46" height="${40+i*30}" fill="${['#3b82f6','#22c55e','#f97316','#ffc928'][i]}"/><text x="${53+i*46}" y="${154-i*0}" text-anchor="middle" font-size="22" font-weight="800" fill="#fff" font-family="Tajawal,sans-serif">${i+1}</text>`).join('')}<path d="M200 30l10 18 20 2-15 13 5 20-20-11-18 11 5-20-15-13 20-2z" fill="#ffc928" transform="translate(-20 -10)"/>`),
+gear: S(`${[[92,96,46,'#0b5fd6'],[164,66,30,'#ffc928']].map(([x,y,r,c])=>`<g transform="translate(${x} ${y})">${[0,45,90,135,180,225,270,315].map(a=>`<rect x="-7" y="${-r-12}" width="14" height="18" rx="3" fill="${c}" transform="rotate(${a})"/>`).join('')}<circle r="${r}" fill="${c}"/><circle r="${r/3}" fill="#fff"/></g>`).join('')}`),
+home: S(`${shadow(120,168,90)}<path d="M30 86l90-62 90 62v80H30z" fill="#fde68a"/><path d="M20 90l100-70 100 70" stroke="#b45309" stroke-width="10" fill="none" stroke-linejoin="round"/><rect x="104" y="112" width="32" height="54" rx="4" fill="#92400e"/><rect x="52" y="104" width="34" height="28" rx="4" fill="#7dd3fc"/><rect x="154" y="104" width="34" height="28" rx="4" fill="#7dd3fc"/>`),
+factory: S(`<rect x="0" y="150" width="240" height="30" fill="#94a3b8"/><path d="M20 150V80l40 24V80l40 24V80l40 24V50h30v100z" fill="#64748b"/><rect x="176" y="20" width="20" height="40" fill="#475569"/><rect x="34" y="118" width="20" height="16" fill="#fde047"/><rect x="74" y="118" width="20" height="16" fill="#fde047"/><rect x="114" y="118" width="20" height="16" fill="#fde047"/><circle cx="196" cy="14" r="10" fill="#e2e8f0"/><circle cx="212" cy="6" r="7" fill="#e2e8f0"/>`),
+space: S(`<rect width="240" height="180" rx="12" fill="#0b1026"/>${[[20,20],[200,30],[60,140],[180,150],[110,16],[30,90]].map(([x,y])=>`<circle cx="${x}" cy="${y}" r="2" fill="#fff"/>`).join('')}<circle cx="200" cy="170" r="60" fill="#b45309"/>
+<rect x="80" y="80" width="70" height="34" rx="6" fill="#e5e7eb"/><rect x="96" y="62" width="10" height="20" fill="#9ca3af"/><circle cx="101" cy="58" r="8" fill="#38bdf8"/><circle cx="90" cy="122" r="11" fill="#374151"/><circle cx="140" cy="122" r="11" fill="#374151"/><rect x="40" y="88" width="38" height="16" fill="#1d4ed8"/>`),
+battery: S(`${shadow(120,166,60)}<rect x="66" y="40" width="108" height="124" rx="16" fill="#1f2937"/><rect x="100" y="26" width="40" height="16" rx="4" fill="#9ca3af"/><rect x="78" y="104" width="84" height="48" rx="8" fill="#22c55e"/><rect x="78" y="76" width="84" height="24" rx="6" fill="#22c55e" opacity=".55"/><path d="M126 52l-18 30h14l-8 22 22-32h-14z" fill="#ffc928"/>`),
+school: S(`${shadow(120,170,100)}<rect x="30" y="70" width="180" height="96" fill="#fef3c7"/><path d="M20 74l100-50 100 50z" fill="#0b5fd6"/><rect x="104" y="120" width="32" height="46" fill="#92400e"/>${[46,78,150,182].map(x=>`<rect x="${x-10}" y="92" width="22" height="20" rx="3" fill="#7dd3fc"/>`).join('')}<rect x="117" y="6" width="4" height="30" fill="#334155"/><rect x="121" y="6" width="26" height="16" fill="#16a34a"/>`),
+star: S(`<path d="M120 14l28 58 64 8-46 44 12 62-58-30-58 30 12-62-46-44 64-8z" fill="#ffc928" stroke="#d97706" stroke-width="5" stroke-linejoin="round"/>`)
+};
+})();

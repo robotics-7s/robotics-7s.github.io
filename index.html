@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>منصة منهج الروبوتات</title>
+<meta name="claude:search" content="منصة تعليمية عربية لمنهج الروبوتات والذكاء الاصطناعي من الصف الثالث الابتدائي. بوابة ببابين للمرحلتين الابتدائية والمتوسطة، ودخول الطالب بكود، وكتاب تفاعلي لكل درس وتقييم يفتح الدرس التالي، ولوحة للمعلم وأخرى للأدمن لإدارة المعلمين والفصول والمشاريع. ألوان زرقاء وصفراء مبهجة للابتدائي وشكل تقني داكن للمتوسط.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Baloo+Bhaijaan+2:wght@600;800&family=IBM+Plex+Sans+Arabic:wght@500;700&family=Tajawal:wght@400;500;700;800&display=swap">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="busy" id="busy"></div>
+<div id="app"><p style="padding:24px;font-family:Tajawal,sans-serif">جارٍ فتح المنصة…</p></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script src="config.js"></script>
+<script>
+{
+  const list = ['catalog.js'].concat(window.CONFIG && window.CONFIG.API_URL ? [] : ['core.js', 'demo/answers.js', 'demo/mock.js']).concat(['app.js']);
+  const next = () => { const s = list.shift(); if (!s) return; const el = document.createElement('script'); el.src = s; el.onload = next; el.onerror = () => { document.getElementById('app').textContent = 'تعذّر تحميل ' + s; }; document.body.appendChild(el); };
+  next();
+}
+</script>
+</body>
+</html>

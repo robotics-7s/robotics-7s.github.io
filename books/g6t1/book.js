@@ -1,0 +1,1373 @@
+/* محرّك الكتاب التفاعلي: يقرأ window.LESSON ويبني صفحات الكتاب */
+{
+const L = window.LESSON, A = window.ART || {};
+const $ = s => document.querySelector(s);
+const KEY = 'rbook-' + L.id;
+const store = { get(d) { try { return JSON.parse(localStorage.getItem(KEY)) ?? d } catch (e) { return d } }, set(v) { try { localStorage.setItem(KEY, JSON.stringify(v)) } catch (e) {} } };
+const st = store.get({ page: 0, done: {}, notes: {} });
+st.done ||= {}; st.notes ||= {};
+const save = () => store.set(st);
+if (L.color) document.documentElement.style.setProperty('--c', L.color);
+const shuffle = (a, seed = 7) => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { seed = (seed * 9301 + 49297) % 233280; const j = Math.floor(seed / 233280 * (i + 1));[a[i], a[j]] = [a[j], a[i]] } return a };
+const art = k => A[k] || '';
+
+/* الصفحات: غلاف، صفحات الدرس، ثم صفحة الختام */
+const pages = [{ cover: 1, title: 'الغلاف' }, ...L.pages, { end: 1, title: 'الختام' }];
+let acts = []; // كل نشاط له رقم ثابت
+pages.forEach((p, pi) => (p.blocks || []).forEach((b, bi) => { if (['mcq', 'tf', 'sort', 'order', 'match', 'grid', 'label', 'stage', 'rgb', 'sense', 'rules', 'train', 'trace', 'xy', 'remote', 'logic', 'conf', 'pix', 'pen', 'lst', 'chart', 'drive', 'voice', 'pctl', 'fsm', 'bits', 'relay', 'tree', 'knn', 'maze', 'wave', 'shrink', 'gear', 'prio', 'neuron', 'net', 'brait', 'convoy', 'alloc', 'xing', 'odo', 'drift', 'scan', 'filt', 'fuse', 'thr', 'conv', 'blob', 'bandit', 'qgrid', 'evo'].includes(b.t)) { b.id = pi + '-' + bi; acts.push(b.id) } }));
+
+document.body.innerHTML = `
+<div class="bar"><a href="index.html">← مكتبة الصف</a><span class="t">${L.n}: ${L.title}</span><span class="stars" id="stars"></span></div>
+<div class="prog"><i id="pbar"></i></div>
+<main id="pg" tabindex="-1"></main>
+<div class="nav"><button id="prev">السابق</button><div class="dots" id="dots"></div><button class="pri" id="next">التالي</button></div>`;
+
+function stars() {
+  const n = acts.filter(a => st.done[a]).length;
+  if (st.n !== n || st.total !== acts.length) { st.n = n; st.total = acts.length; save() }
+  $('#stars').textContent = `★ ${n} / ${acts.length}`;
+  return n;
+}
+function star(id) { if (!st.done[id]) { st.done[id] = 1; save(); stars(); dots() } }
+const fb = (el, ok, txt) => { el.innerHTML = `<b class="${ok ? 'ok' : 'no'}">${ok ? 'أحسنت!' : 'حاول مرة أخرى.'}</b> ${txt || ''}` };
+
+const SPR = `<svg viewBox="0 0 60 60"><ellipse cx="30" cy="56" rx="16" ry="3" fill="rgba(0,0,0,.2)"/><circle cx="30" cy="32" r="20" fill="#f59e0b"/><circle cx="30" cy="38" r="11" fill="#fde68a"/><circle cx="23" cy="27" r="6" fill="#fff"/><circle cx="37" cy="27" r="6" fill="#fff"/><circle cx="24" cy="28" r="3" fill="#0d1b2a"/><circle cx="38" cy="28" r="3" fill="#0d1b2a"/><path d="M27 35l3 4 3-4z" fill="#ea580c"/><path d="M22 12l4 9M38 12l-4 9" stroke="#0d1b2a" stroke-width="3" stroke-linecap="round"/><circle cx="22" cy="11" r="3" fill="#ffc928"/><circle cx="38" cy="11" r="3" fill="#ffc928"/></svg>`;
+const CMDS = { R: ['→ تحرك يمينًا', '#3b82f6'], L: ['← تحرك يسارًا', '#3b82f6'], U: ['↑ تحرك للأعلى', '#3b82f6'], D: ['↓ تحرك للأسفل', '#3b82f6'], J: ['⤒ اقفز', '#3b82f6'], T: ['↻ استدر', '#3b82f6'], S: ['قل: مرحبًا', '#a855f7'], G: ['كبّر', '#a855f7'], K: ['صغّر', '#a855f7'], W: ['انتظر', '#f97316'] };
+const sel0 = 'flag';
+/* ---------- كتل المحتوى ---------- */
+const R = {
+  p: b => `<div class="blk">${b.h}</div>`,
+  h: b => `<h3>${b.h}</h3>`,
+  fact: b => `<div class="blk fact">${b.h}</div>`,
+  art: b => `<figure>${art(b.a)}${b.cap ? `<figcaption>${b.cap}</figcaption>` : ''}</figure>`,
+  cards: b => `<div class="blk cards">${b.items.map(c => `<div class="card">${c.a ? art(c.a) : ''}<h3>${c.h}</h3><p>${c.p}</p></div>`).join('')}</div>`,
+  words: b => `<div class="blk words">${(b.items || L.words).map(w => `<div><b>${w.t}</b>${w.d}</div>`).join('')}</div>`,
+  hands: b => `<div class="blk act" style="border-style:dashed"><h3>${b.title || 'نشاط عملي'}</h3><div class="hands">
+    <div>${b.mat ? `<b>الأدوات</b><ul>${b.mat.map(m => `<li>${m}</li>`).join('')}</ul>` : ''}${b.time ? `<p class="note" style="margin-top:8px">الزمن: ${b.time}</p>` : ''}</div>
+    <div><b>الخطوات</b><ol>${b.steps.map(s => `<li>${s}</li>`).join('')}</ol></div></div>
+    ${b.roles !== false ? `<div class="roles"><div><b>المبرمج</b>يكتب الأوامر أو يرتّب البطاقات</div><div><b>المهندس</b>يجهّز الروبوت ويختبره</div><div><b>الموثّق</b>يسجّل النتائج ويصوّر</div></div>` : ''}
+    ${b.tip ? `<p class="note" style="margin-top:10px">${b.tip}</p>` : ''}</div>`,
+  think: (b, id) => `<div class="blk act"><h3>${b.title || 'أفكّر وأكتب'}</h3><p>${b.q}</p><textarea data-note="${id}" aria-label="${b.q.replace(/"/g, '')}">${(st.notes[id] || '').replace(/</g, '&lt;')}</textarea><p class="note">تُحفظ إجابتك على هذا الجهاز.</p></div>`,
+  mcq: b => `<div class="blk act ${st.done[b.id] ? 'done' : ''}" data-a="${b.id}"><h3>${b.title || 'اختر الإجابة الصحيحة'}</h3><p><b>${b.q}</b></p>${b.a2 ? `<figure style="margin:0 0 12px">${art(b.a2)}</figure>` : ''}<div class="opts">${b.o.map((o, i) => `<button data-i="${i}">${o}</button>`).join('')}</div><div class="fb"></div></div>`,
+  tf: b => `<div class="blk act ${st.done[b.id] ? 'done' : ''}" data-a="${b.id}"><h3>${b.title || 'صواب أم خطأ؟'}</h3><div class="tf">${b.items.map((x, i) => `<div class="row" data-r="${i}"><span>${x.s}</span><div class="bt"><button data-v="1">صواب</button><button data-v="0">خطأ</button></div><div class="why"></div></div>`).join('')}</div><div class="fb"></div></div>`,
+  sort: b => `<div class="blk act ${st.done[b.id] ? 'done' : ''}" data-a="${b.id}"><h3>${b.title || 'صنّف'}</h3><p>${b.q} <span class="note">اضغط على بطاقة، ثم على المجموعة المناسبة.</span></p><div class="pool"></div><div class="bins">${b.bins.map((n, i) => `<button class="bin" data-b="${i}"><b>${n}</b></button>`).join('')}</div><div class="fb"></div><button class="again" style="margin-top:8px">أعد النشاط</button></div>`,
+  order: b => `<div class="blk act ${st.done[b.id] ? 'done' : ''}" data-a="${b.id}"><h3>${b.title || 'رتّب الخطوات'}</h3><p>${b.q} <span class="note">اضغط على الخطوات بالترتيب الصحيح.</span></p><div class="pool"></div><div class="seq"></div><div class="fb"></div><button class="again">أعد الترتيب</button></div>`,
+  match: b => `<div class="blk act ${st.done[b.id] ? 'done' : ''}" data-a="${b.id}"><h3>${b.title || 'صِل كل كلمة بمعناها'}</h3><p>${b.q || ''} <span class="note">اضغط على عنصر من اليمين ثم على ما يناسبه من اليسار.</span></p><div class="mt"><div class="col c1"></div><div class="col c2"></div></div><div class="fb"></div></div>`,
+  label: b => `<div class="blk act ${st.done[b.id] ? 'done' : ''}" data-a="${b.id}"><h3>${b.title || 'سمِّ الأجزاء'}</h3><p>${b.q}</p><div class="lab"><svg viewBox="0 0 240 180">${art(b.a).replace(/^<svg[^>]*>|<\/svg>$/g, '')}${b.spots.map((s, i) => `<circle cx="${s.x}" cy="${s.y}" r="11" fill="#e11d48" stroke="#fff" stroke-width="3"/><text x="${s.x}" y="${s.y + 5}" text-anchor="middle" font-size="13" font-weight="800" fill="#fff">${i + 1}</text>`).join('')}</svg>
+    <div class="sl">${b.spots.map((s, i) => `<label><i>${i + 1}</i><select data-s="${i}"><option value="">اختر…</option>${b.opts.map(o => `<option>${o}</option>`).join('')}</select></label>`).join('')}</div></div><div class="fb"></div></div>`,
+  stage: b => `<div class="blk act ${st.done[b.id] ? 'done' : ''}" data-a="${b.id}"><h3>${b.title || 'برمج الشخصية'}</h3><p>${b.q}</p>
+    <div class="stg bg-${b.bg || 'park'}" style="aspect-ratio:${b.n[0]}/${b.n[1]}"><div class="gl"></div><div class="spr"><div class="say"></div>${SPR}</div></div>
+    <div class="pal">${Object.entries(CMDS).filter(([k]) => !b.only || b.only.includes(k)).map(([k, c]) => `<button data-c="${k}" style="background:${c[1]}">${c[0]}</button>`).join('')}</div>
+    ${(b.events ? ['flag', 'tap'] : ['flag']).map(ev => `<div class="scr" data-ev="${ev}"><button class="evh ${ev === sel0 ? 'on' : ''}" data-ev="${ev}">${ev === 'flag' ? 'عند الضغط على العلم الأخضر' : 'عند لمس الشخصية'}</button><div class="blks"></div></div>`).join('')}
+    ${b.loop ? `<label class="loopsel">🔁 كرّر برنامج العلم الأخضر <select class="lc">${[1,2,3,4,5,6].map(n => `<option>${n}</option>`).join('')}</select> مرات</label>` : ''}
+    <div class="cmd"><button class="pri go">▶ العلم الأخضر</button><button class="clr">امسح البرنامج</button><button class="home">أعد الشخصية لمكانها</button></div><div class="fb"></div></div>`,
+  rgb: b => `<div class="blk act ${st.done[b.id] ? 'done' : ''}" data-a="${b.id}"><h3>${b.title || 'اخلط ألوان الضوء'}</h3><p>${b.q}</p><div class="rgbw"><svg viewBox="0 0 120 120" class="ledv"><circle cx="60" cy="60" r="50" class="glow"/><path d="M38 70a22 22 0 1 1 44 0v18H38z" class="bulb" stroke="#0d1b2a" stroke-width="3"/><rect x="34" y="88" width="52" height="10" rx="2" fill="#64748b"/></svg>
+    <div class="cmd">${[['#ef4444', 'أحمر'], ['#22c55e', 'أخضر'], ['#3b82f6', 'أزرق']].map(([c, n], i) => `<button data-i="${i}" aria-pressed="false" style="border-color:${c}">${n}: مطفأ</button>`).join('')}</div></div><div class="fb"></div></div>`,
+  grid: b => `<div class="blk act ${st.done[b.id] ? 'done' : ''}" data-a="${b.id}"><h3>${b.title || 'برمج الروبوت'}</h3><p>${b.q}</p><div class="gw"><div class="grid" style="grid-template-columns:repeat(${b.n},1fr)"></div>
+    <div><div class="cmd">${(b.mode === 'turn' ? [['F', 'تقدّم ↑'], ['L', 'استدر يسارًا ↶'], ['R', 'استدر يمينًا ↷']] : [['U', '↑'], ['D', '↓'], ['L', '←'], ['R', '→']]).map(([k, t]) => `<button data-c="${k}" aria-label="${t}">${t}</button>`).join('')}</div>
+    ${b.loop ? `<label class="loopsel">🔁 كرّر البرنامج <select class="lc">${[1,2,3,4,5,6].map(n => `<option ${n === (b.loopStart || 1) ? 'selected' : ''}>${n}</option>`).join('')}</select> مرات</label>` : ''}<div class="prog-list${b.loop ? ' loopbox' : ''}" aria-label="البرنامج"></div><p class="note" style="margin:0 0 8px">اضغط على أي أمر في البرنامج لحذفه.</p><div class="cmd"><button class="pri run">تشغيل</button><button class="undo">احذف آخر أمر</button><button class="clr">امسح</button></div><div class="fb"></div></div></div></div>`
+};
+
+Object.assign(R, {
+  sense: b => { const nm = b.scene === 'night' ? ['شدة الضوء', ''] : ['المسافة', 'سم'];
+    return `<div class="blk act ${st.done[b.id] ? 'done' : ''}" data-a="${b.id}"><h3>${b.title || 'برمج الحسّاس'}</h3><p>${b.q}</p><div class="sns"><svg class="scene" viewBox="0 0 400 150" role="img" aria-label="محاكي"></svg>
+    <div class="rule"><div><b>إذا</b> كانت ${nm[0]} أقل من <select class="s-thr" aria-label="الرقم"><option value="">؟</option>${b.thr.map(v => `<option>${v}</option>`).join('')}</select> ${nm[1]}</div>
+    <div><b>فإن</b> <select class="s-then" aria-label="الأمر عند تحقق الشرط"><option value="">اختر…</option>${b.thenO.map(v => `<option>${v}</option>`).join('')}</select></div>
+    <div><b>وإلا</b> <select class="s-else" aria-label="الأمر عند عدم تحقق الشرط"><option value="">اختر…</option>${(b.elseO || b.thenO).map(v => `<option>${v}</option>`).join('')}</select></div>
+    <p class="rd">${nm[0]} الآن: <b class="val">—</b> ${nm[1]} · الأمر: <b class="now">—</b></p></div></div>
+    <div class="cmd"><button class="pri go">▶ شغّل المحاكي</button></div><div class="fb"></div></div>` },
+  rules: b => `<div class="blk act ${st.done[b.id] ? 'done' : ''}" data-a="${b.id}"><h3>${b.title || 'ماذا يفعل الروبوت؟'}</h3><p>${b.q}</p><div class="rls">${b.rows.map((r, i) => `<div class="rr">${r.a ? `<div class="ra">${art(r.a)}</div>` : ''}<div class="rt">${r.s}</div><select data-s="${i}" aria-label="${r.s.replace(/<[^>]+>/g, '').replace(/"/g, '')}"><option value="">اختر…</option>${b.opts.map(o => `<option>${o}</option>`).join('')}</select></div>`).join('')}</div><div class="fb"></div></div>`,
+  train: b => `<div class="blk act ${st.done[b.id] ? 'done' : ''}" data-a="${b.id}"><h3>${b.title || 'درّب الآلة'}</h3><p>${b.q} <span class="note">1) اضغط على مثال ثم على اسم المجموعة لتعليمه للآلة. 2) اضغط «درّب واختبر».</span></p>
+    <div class="pool"></div><div class="bins">${b.classes.map((n, i) => `<button class="bin" data-b="${i}"><b>${n}</b></button>`).join('')}</div>
+    <div class="cmd" style="margin-top:10px"><button class="pri trn">🧠 درّب واختبر</button><button class="again">ابدأ من جديد</button></div>
+    <div class="tst"></div><div class="fb"></div></div>`,
+
+});
+/* ---------- سلوك الأنشطة ---------- */
+const B = {
+  mcq(el, b) {
+    const done = () => { el.querySelectorAll('button').forEach((x, i) => { x.disabled = true; if (i === b.a) x.classList.add('ok') }) };
+    if (st.done[b.id]) { done(); fb(el.querySelector('.fb'), true, b.w) }
+    el.querySelector('.opts').onclick = e => { const x = e.target.closest('button'); if (!x) return; const i = +x.dataset.i;
+      if (i === b.a) { done(); fb(el.querySelector('.fb'), true, b.w); el.classList.add('done'); star(b.id) } else { x.classList.add('no'); x.disabled = true; fb(el.querySelector('.fb'), false, b.hint || '') } };
+  },
+  tf(el, b) {
+    const got = {};
+    const fin = () => { if (Object.keys(got).length === b.items.length) { el.classList.add('done'); fb(el.querySelector('.fb'), true, 'أجبت عن كل العبارات.'); star(b.id) } };
+    el.querySelectorAll('.row').forEach(r => { const x = b.items[+r.dataset.r];
+      const show = () => { r.querySelectorAll('button').forEach(y => { y.disabled = true; if (!!+y.dataset.v === x.a) y.classList.add('ok') }); r.querySelector('.why').textContent = x.w || '' };
+      if (st.done[b.id]) { got[r.dataset.r] = 1; show() }
+      r.onclick = e => { const y = e.target.closest('button'); if (!y || y.disabled) return;
+        if (!!+y.dataset.v === x.a) { got[r.dataset.r] = 1; show(); fin() } else { y.classList.add('no'); y.disabled = true; r.querySelector('.why').textContent = 'فكّر مرة أخرى…' } } });
+  },
+  sort(el, b) {
+    let pick = null, put = {};
+    const items = shuffle(b.items.map((x, i) => ({ ...x, i })));
+    const draw = () => {
+      el.querySelector('.pool').innerHTML = items.filter(x => put[x.i] === undefined).map(x => `<button data-i="${x.i}" class="${pick === x.i ? 'sel' : ''}">${x.s}</button>`).join('') || '<span class="note">انتهت البطاقات.</span>';
+      el.querySelectorAll('.bin').forEach(bn => { const k = +bn.dataset.b; bn.querySelectorAll('span').forEach(s => s.remove());
+        items.filter(x => put[x.i] === k).forEach(x => { const s = document.createElement('span'); s.textContent = x.s + (x.b === k ? ' ✓' : ' ✗'); s.className = x.b === k ? 'ok' : 'no'; bn.append(s) }) });
+      const n = Object.keys(put).length, good = items.filter(x => put[x.i] === x.b).length;
+      if (n === items.length) { if (good === n) { el.classList.add('done'); fb(el.querySelector('.fb'), true, b.w || 'كل البطاقات في مكانها.'); star(b.id) } else fb(el.querySelector('.fb'), false, `${good} من ${n} صحيحة. اضغط «أعد النشاط».`) }
+      else el.querySelector('.fb').textContent = '';
+    };
+    if (st.done[b.id]) items.forEach(x => put[x.i] = x.b);
+    el.querySelector('.pool').onclick = e => { const x = e.target.closest('button'); if (!x) return; pick = +x.dataset.i; draw() };
+    el.querySelector('.bins').onclick = e => { const bn = e.target.closest('.bin'); if (!bn || pick === null) return; put[pick] = +bn.dataset.b; pick = null; draw() };
+    el.querySelector('.again').onclick = () => { put = {}; pick = null; draw() };
+    draw();
+  },
+  order(el, b) {
+    let seq = [];
+    const items = shuffle(b.items.map((s, i) => ({ s, i })), 11);
+    const draw = () => {
+      el.querySelector('.pool').innerHTML = items.filter(x => !seq.includes(x.i)).map(x => `<button data-i="${x.i}">${x.s}</button>`).join('');
+      el.querySelector('.seq').innerHTML = seq.map((i, k) => `<div class="${seq.length === b.items.length ? (i === k ? 'ok' : 'no') : ''}">${b.items[i]}</div>`).join('');
+      if (seq.length === b.items.length) { const ok = seq.every((i, k) => i === k); if (ok) { el.classList.add('done'); star(b.id) } fb(el.querySelector('.fb'), ok, ok ? (b.w || 'الترتيب صحيح.') : 'بعض الخطوات في غير مكانها. اضغط «أعد الترتيب».') }
+      else el.querySelector('.fb').textContent = '';
+    };
+    if (st.done[b.id]) seq = b.items.map((_, i) => i);
+    el.querySelector('.pool').onclick = e => { const x = e.target.closest('button'); if (!x) return; seq.push(+x.dataset.i); draw() };
+    el.querySelector('.again').onclick = () => { seq = []; draw() };
+    draw();
+  },
+  match(el, b) {
+    let pick = null, ok = new Set();
+    const right = shuffle(b.pairs.map((p, i) => ({ s: p[1], i })), 5);
+    const draw = () => {
+      el.querySelector('.c1').innerHTML = b.pairs.map((p, i) => `<button data-l="${i}" class="${ok.has(i) ? 'ok' : pick === i ? 'sel' : ''}" ${ok.has(i) ? 'disabled' : ''}>${p[0]}</button>`).join('');
+      el.querySelector('.c2').innerHTML = right.map(x => `<button data-r="${x.i}" class="${ok.has(x.i) ? 'ok' : ''}" ${ok.has(x.i) ? 'disabled' : ''}>${x.s}</button>`).join('');
+      if (ok.size === b.pairs.length) { el.classList.add('done'); fb(el.querySelector('.fb'), true, b.w || 'وصّلت كل الأزواج.'); star(b.id) }
+    };
+    if (st.done[b.id]) b.pairs.forEach((_, i) => ok.add(i));
+    el.querySelector('.mt').onclick = e => { const x = e.target.closest('button'); if (!x) return;
+      if (x.dataset.l !== undefined) { pick = +x.dataset.l; el.querySelector('.fb').textContent = ''; draw(); return }
+      if (pick === null) { el.querySelector('.fb').textContent = 'ابدأ باختيار عنصر من العمود الأيمن.'; return }
+      if (+x.dataset.r === pick) { ok.add(pick); pick = null; draw() } else { fb(el.querySelector('.fb'), false, 'هذا ليس الزوج الصحيح.') } };
+    draw();
+  },
+  label(el, b) {
+    const sels = el.querySelectorAll('select');
+    const check = () => { let all = true, n = 0; sels.forEach((s, i) => { s.className = ''; if (!s.value) { all = false; return } n++; const ok = s.value === b.spots[i].ans; s.classList.add(ok ? 'ok' : 'no'); if (!ok) all = false });
+      if (all) { el.classList.add('done'); fb(el.querySelector('.fb'), true, b.w || 'سمّيت كل الأجزاء.'); star(b.id) } else if (n === sels.length) fb(el.querySelector('.fb'), false, 'غيّر الاختيار ذا الإطار الأحمر.'); else el.querySelector('.fb').textContent = '' };
+    if (st.done[b.id]) sels.forEach((s, i) => s.value = b.spots[i].ans);
+    sels.forEach(s => s.onchange = check); if (st.done[b.id]) check();
+  },
+  stage(el, b) {
+    const spr = el.querySelector('.spr'), stg = el.querySelector('.stg'), F = el.querySelector('.fb'), say = el.querySelector('.say');
+    const [W, H] = b.n; let pos, size = 1, rot = 0, busy = false, cur = 'flag', tapped = false, runs = 1;
+    const scripts = { flag: (b.prog || []).slice(), tap: [] };
+    const gl = el.querySelector('.gl');
+    if (b.goal) { gl.style.cssText = `left:${(b.goal[0] + .5) / W * 100}%;top:${(b.goal[1] + .5) / H * 100}%;width:${100 / W}%`; gl.innerHTML = b.goalArt ? art(b.goalArt) : '<svg viewBox="0 0 24 24"><path d="M12 2l3 6.5 7 .8-5.2 4.7 1.5 7-6.3-3.6-6.3 3.6 1.5-7L2 9.3l7-.8z" fill="#ffc928" stroke="#b45309"/></svg>' } else gl.remove();
+    spr.style.width = (100 / W) + '%';
+    const place = (jump) => { spr.style.left = ((pos[0] + .5) / W * 100) + '%'; spr.style.top = ((pos[1] + .5) / H * 100) + '%'; spr.style.transform = `translate(-50%,-50%) translateY(${jump ? -60 : 0}%) scale(${size}) rotate(${rot}deg)` };
+    const home = () => { pos = b.start.slice(); size = 1; rot = 0; say.textContent = ''; say.style.display = 'none'; place() };
+    const drawS = () => el.querySelectorAll('.scr').forEach(sc => { const ev = sc.dataset.ev; sc.querySelector('.evh').classList.toggle('on', ev === cur);
+      sc.querySelector('.blks').innerHTML = scripts[ev].map((k, i) => `<span data-k="${i}" style="background:${CMDS[k][1]}">${CMDS[k][0]}</span>`).join('') || '<em class="note">أضف كتلًا من الأعلى</em>' });
+    home(); drawS();
+    el.querySelector('.pal').onclick = e => { const x = e.target.closest('[data-c]'); if (!x || busy) return; if (scripts[cur].length >= (b.max || 12)) { F.textContent = 'البرنامج طويل جدًا.'; return } scripts[cur].push(x.dataset.c); drawS(); F.textContent = '' };
+    el.querySelectorAll('.scr').forEach(sc => sc.onclick = e => { if (busy) return; const k = e.target.closest('[data-k]'); if (k) { scripts[sc.dataset.ev].splice(+k.dataset.k, 1); drawS(); return } if (e.target.closest('.evh')) { cur = sc.dataset.ev; drawS() } });
+    el.querySelector('.clr').onclick = () => { if (busy) return; scripts[cur] = []; drawS() };
+    el.querySelector('.home').onclick = () => { if (!busy) home() };
+    const run = (ev, done) => { const lc = b.loop && ev === 'flag' ? +el.querySelector('.lc').value : 1, list = Array(lc).fill(scripts[ev]).flat(); runs = lc; if (!list.length) { F.textContent = 'البرنامج فارغ. أضف كتلًا أولًا.'; return } busy = true; let i = 0; const sp0 = el.querySelectorAll(`.scr[data-ev="${ev}"] .blks span`), sp = list.map((_, j) => sp0[j % scripts[ev].length]);
+      const tick = () => { sp.forEach(x => x.style.outline = ''); if (i >= list.length) { busy = false; done && done(); return } const k = list[i]; sp[i] && (sp[i].style.outline = '3px solid #0d1b2a'); let jump = false, ok = true;
+        const mv = { R: [1, 0], L: [-1, 0], U: [0, -1], D: [0, 1] }[k];
+        if (mv) { const nx = pos[0] + mv[0], ny = pos[1] + mv[1]; if (nx < 0 || ny < 0 || nx >= W || ny >= H) ok = false; else pos = [nx, ny] }
+        if (k === 'J') jump = true; if (k === 'T') rot += 360; if (k === 'G') size = Math.min(1.8, size + .3); if (k === 'K') size = Math.max(.5, size - .3);
+        if (k === 'S') { say.textContent = b.sayText || 'مرحبًا!'; say.style.display = 'block' }
+        place(jump); if (jump) setTimeout(() => place(), 250);
+        if (!ok) F.textContent = 'الشخصية عند حافة المسرح، لا تستطيع التحرك أكثر.';
+        i++; setTimeout(tick, k === 'W' ? 1000 : 480) };
+      tick() };
+    const check = () => { const atGoal = !b.goal || (pos[0] === b.goal[0] && pos[1] === b.goal[1]);
+      const all = [...scripts.flag, ...scripts.tap]; const need = (b.need || []).every(k => all.includes(k));
+      const evOk = !b.events || (scripts.tap.length && tapped);
+      if (atGoal && need && evOk && b.needLoop && runs < 2) { fb(F, false, 'استخدم «كرّر» بعدد أكبر من 1 ليكون برنامجك أقصر.'); return }
+      if (atGoal && need && evOk) { el.classList.add('done'); fb(F, true, b.w || 'برنامجك يعمل!'); star(b.id) }
+      else fb(F, false, !atGoal ? 'لم تصل الشخصية إلى الهدف بعد.' : !need ? (b.needMsg || 'استخدم الكتل المطلوبة في المهمة.') : 'برمج حدث «عند لمس الشخصية» ثم المس الشخصية.') };
+    el.querySelector('.go').onclick = () => { if (busy) return; home(); run('flag', check) };
+    spr.onclick = () => { if (busy || !b.events) return; if (!scripts.tap.length) { F.textContent = 'لا يوجد برنامج لحدث اللمس بعد.'; return } tapped = true; run('tap', check) };
+    spr.style.cursor = b.events ? 'pointer' : '';
+  },
+  rgb(el, b) {
+    const on = [0, 0, 0], N = ['أحمر', 'أخضر', 'أزرق'], F = el.querySelector('.fb');
+    const draw = () => { const col = `rgb(${on[0] * 255},${on[1] * 255},${on[2] * 255})`, any = on.some(Boolean);
+      el.querySelector('.bulb').setAttribute('fill', any ? col : '#e5e7eb'); el.querySelector('.glow').setAttribute('fill', any ? col : 'none'); el.querySelector('.glow').setAttribute('opacity', '.3');
+      el.querySelectorAll('.cmd button').forEach((x, i) => { x.textContent = N[i] + (on[i] ? ': مضاء' : ': مطفأ'); x.setAttribute('aria-pressed', !!on[i]); x.style.background = on[i] ? x.style.borderColor : ''; x.style.color = on[i] ? '#fff' : '' });
+      const ok = on.every((v, i) => v === b.target[i]); if (ok) { el.classList.add('done'); fb(F, true, b.w || `صنعت اللون ${b.name}!`); star(b.id) } else F.textContent = '' };
+    if (st.done[b.id]) b.target.forEach((v, i) => on[i] = v);
+    el.querySelector('.cmd').onclick = e => { const x = e.target.closest('[data-i]'); if (!x) return; on[+x.dataset.i] ^= 1; draw() };
+    draw();
+  },
+  grid(el, b) {
+    const g = el.querySelector('.grid'), pl = el.querySelector('.prog-list'), F = el.querySelector('.fb');
+    const D = { U: [-1, 0, 0], R: [0, 1, 90], D: [1, 0, 180], L: [0, -1, 270] }, ORD = ['U', 'R', 'D', 'L'];
+    const NAMES = { U: '↑', D: '↓', L: '←', R: '→', F: 'تقدّم' };
+    let prog = (b.prog || []).slice(), pos, busy = false, trail = [];
+    const wall = (r, c) => (b.walls || []).some(w => w[0] === r && w[1] === c);
+    const reset = () => { pos = { r: b.start[0], c: b.start[1], d: b.start[2] || 'U' }; trail = [] };
+    const robot = d => `<svg viewBox="0 0 40 40" style="transform:rotate(${D[d][2]}deg)"><rect x="8" y="10" width="24" height="24" rx="6" fill="var(--c)"/><rect x="4" y="12" width="5" height="18" rx="2" fill="#111"/><rect x="31" y="12" width="5" height="18" rx="2" fill="#111"/><circle cx="15" cy="12" r="4" fill="#fff"/><circle cx="25" cy="12" r="4" fill="#fff"/><path d="M20 1l6 7h-12z" fill="#ffc928"/></svg>`;
+    const draw = () => { let h = ''; for (let r = 0; r < b.n; r++)for (let c = 0; c < b.n; c++) { const cls = wall(r, c) ? 'w' : (b.goal[0] === r && b.goal[1] === c) ? 'g' : trail.some(t => t[0] === r && t[1] === c) ? 'tr' : '';
+        h += `<div class="${cls}">${pos.r === r && pos.c === c ? robot(pos.d) : (b.goal[0] === r && b.goal[1] === c) ? (b.goalArt ? `<span style="font-size:13px;font-weight:700">${b.goalArt}</span>` : '<svg viewBox="0 0 24 24"><path d="M12 2l3 6.5 7 .8-5.2 4.7 1.5 7-6.3-3.6-6.3 3.6 1.5-7L2 9.3l7-.8z" fill="#d97706"/></svg>') : ''}</div>` }
+      g.innerHTML = h; pl.innerHTML = prog.map((k, i) => `<span data-k="${i}">${b.mode === 'turn' ? { F: '↑', L: '↶', R: '↷' }[k] : NAMES[k]}</span>`).join('') || '<span style="background:none;color:var(--mut)">البرنامج فارغ</span>' };
+    reset(); draw();
+    el.querySelector('.cmd').onclick = e => { const x = e.target.closest('[data-c]'); if (!x || busy) return; if (prog.length >= (b.max || 14)) { F.textContent = 'وصلت للحد الأقصى من الأوامر.'; return } prog.push(x.dataset.c); reset(); draw(); F.textContent = '' };
+    pl.onclick = e => { const x = e.target.closest('[data-k]'); if (!x || busy) return; prog.splice(+x.dataset.k, 1); reset(); draw(); F.textContent = 'حذفت أمرًا من البرنامج.' };
+    el.querySelector('.undo').onclick = () => { if (busy) return; prog.pop(); reset(); draw() };
+    el.querySelector('.clr').onclick = () => { if (busy) return; prog = []; reset(); draw(); F.textContent = '' };
+    el.querySelector('.run').onclick = () => { if (busy || !prog.length) return; busy = true; reset(); draw(); let i = 0;
+      const lc = b.loop ? +el.querySelector('.lc').value : 1, run = Array(lc).fill(prog).flat();
+      const tick = () => { if (i >= run.length) { busy = false; const win = pos.r === b.goal[0] && pos.c === b.goal[1];
+          if (win && trail.length < (b.minSteps || 0)) { fb(F, false, 'الروبوت في مكان الهدف، لكنه لم يكمل اللفة كاملة حول الحاجز.'); return }
+          if (win && b.needLoop && lc < 2) { fb(F, false, 'وصل الروبوت، لكن المهمة تطلب استخدام «كرّر» بعدد أكبر من 1 وبرنامج أقصر.'); return }
+          if (win) { el.classList.add('done'); fb(F, true, b.w || `وصل الروبوت باستخدام ${prog.length} أوامر.`); star(b.id) } else fb(F, false, 'لم يصل الروبوت إلى الهدف. عدّل البرنامج.'); return }
+        const k = run[i]; let mv = null;
+        if (b.mode === 'turn') { if (k === 'F') mv = D[pos.d]; else pos.d = ORD[(ORD.indexOf(pos.d) + (k === 'R' ? 1 : 3)) % 4] } else { pos.d = k; mv = D[k] }
+        if (mv) { const nr = pos.r + mv[0], nc = pos.c + mv[1]; if (nr < 0 || nc < 0 || nr >= b.n || nc >= b.n || wall(nr, nc)) { draw(); pl.children[i % prog.length]?.classList.add('on'); busy = false; fb(F, false, `الأمر رقم ${i + 1} يصطدم ${wall(nr, nc) ? 'بحاجز' : 'بحافة اللوحة'}. أصلح الخطأ وجرّب.`); return } trail.push([pos.r, pos.c]); pos.r = nr; pos.c = nc }
+        draw(); pl.children[i % prog.length]?.classList.add('on'); i++; setTimeout(tick, b.loop ? 380 : 450) };
+      tick() };
+  }
+};
+
+Object.assign(B, {
+  sense(el, b) {
+    const svg = el.querySelector('.scene'), F = el.querySelector('.fb'), S = c => el.querySelector(c);
+    const night = b.scene === 'night', guard = b.scene === 'guard';
+    const bot = (x, rot, glow) => `<g transform="translate(${x},92) rotate(${rot})">${glow ? `<circle r="34" fill="${glow}" opacity=".45"/>` : ''}<rect x="-26" y="-18" width="52" height="34" rx="8" fill="#1d4ed8"/><rect x="-22" y="14" width="14" height="12" rx="4" fill="#111"/><rect x="8" y="14" width="14" height="12" rx="4" fill="#111"/><circle cx="30" cy="-6" r="6" fill="#e5e7eb" stroke="#334155" stroke-width="2"/><circle cx="30" cy="8" r="6" fill="#e5e7eb" stroke="#334155" stroke-width="2"/></g>`;
+    const draw = (v, act, extra = {}) => {
+      let h = '';
+      if (night) { const t = v / 100; const sky = `rgb(${Math.round(20 + 150 * t)},${Math.round(30 + 170 * t)},${Math.round(70 + 170 * t)})`;
+        h = `<rect width="400" height="150" fill="${sky}"/>${t > .5 ? `<circle cx="340" cy="34" r="20" fill="#ffc928"/>` : `<circle cx="340" cy="34" r="16" fill="#f1f5f9"/><circle cx="332" cy="30" r="14" fill="${sky}"/>`}<rect y="122" width="400" height="28" fill="#475569"/>${bot(200, 0, /أضئ|شغّل/.test(act || '') ? '#ffe066' : '')}`;
+      } else if (guard) { const x = 110 + v * 2.6;
+        h = `<rect width="400" height="150" fill="#eef4ff"/><rect y="122" width="400" height="28" fill="#cbd5e1"/><rect x="6" y="20" width="44" height="102" fill="#92400e"/><circle cx="40" cy="74" r="4" fill="#ffc928"/>${bot(78, 0, /شغّل|أضئ/.test(act || '') ? '#fb7185' : '')}
+        <g transform="translate(${x},70)"><circle cy="-22" r="13" fill="#f2c79a"/><rect x="-14" y="-8" width="28" height="40" rx="10" fill="#16a34a"/><rect x="-12" y="30" width="9" height="22" fill="#334155"/><rect x="3" y="30" width="9" height="22" fill="#334155"/></g>
+        ${/شغّل/.test(act || '') ? `<text x="78" y="44" text-anchor="middle" font-size="22">🔔</text>` : ''}`;
+      } else { const x = 336 - v * 2.7;
+        h = `<rect width="400" height="150" fill="#eef4ff"/><rect y="122" width="400" height="28" fill="#cbd5e1"/><rect x="368" y="20" width="26" height="102" fill="#b45309"/><path d="M368 40h26M368 60h26M368 80h26M368 100h26" stroke="#7c2d12" stroke-width="2"/>${bot(x, extra.rot || 0)}${extra.crash ? `<text x="${x + 30}" y="50" font-size="30">💥</text>` : ''}
+        <path d="M${x + 38} 92h${Math.max(0, v * 2.7 - 40)}" stroke="#0ea5e9" stroke-width="2" stroke-dasharray="5 5"/>`;
+      }
+      svg.innerHTML = h; S('.val').textContent = Math.max(0, Math.round(v)); S('.now').textContent = act || '—';
+    };
+    const start = () => draw(night ? 100 : guard ? 100 : 100, '');
+    start();
+    const sels = ['.s-thr', '.s-then', '.s-else'].map(S);
+    if (st.done[b.id]) { sels[0].value = b.ans.thr[0]; sels[1].value = [].concat(b.ans.then)[0]; sels[2].value = b.ans.else }
+    let busy = false;
+    S('.go').onclick = () => { if (busy) return; const thr = +sels[0].value, th = sels[1].value, el2 = sels[2].value;
+      if (!sels[0].value || !th || !el2) { F.textContent = 'أكمل القاعدة أولًا: اختر الرقم والأمرين.'; return }
+      busy = true; F.textContent = ''; let v = 100, k = 0, still = 0, crash = false, rot = 0;
+      const line = night ? [100, 85, 70, 55, 40, 25, 12, 5, 5, 12, 30, 60, 90, 100] : [100, 85, 70, 55, 40, 28, 18, 10, 6, 10, 22, 40, 65, 90, 100];
+      const fin = () => { busy = false;
+        const good = b.ans.thr.includes(thr) && [].concat(b.ans.then).includes(th) && el2 === b.ans.else;
+        if (good) { el.classList.add('done'); fb(F, true, b.w || 'قاعدتك صحيحة!'); star(b.id); return }
+        let why = '';
+        if (crash) why = 'اصطدم الروبوت بالجدار! متى يجب أن يتوقف؟';
+        else if (!b.ans.thr.includes(thr)) why = thr < Math.min(...b.ans.thr) ? 'الرقم صغير جدًا، فالحسّاس يتأخر في التنبيه.' : 'الرقم كبير جدًا، فالروبوت يتصرف وهو ما زال بعيدًا.';
+        else why = b.hint || 'راجع الأمر بعد «فإن» والأمر بعد «وإلا».';
+        fb(F, false, why) };
+      const tick = () => { const act = v < thr ? th : el2;
+        if (night || guard) { v = line[k]; const a = v < thr ? th : el2; draw(v, a); k++; if (k >= line.length) return fin(); return setTimeout(tick, 420) }
+        if (/تقدّم/.test(act)) { v -= 5; still = 0 } else if (/ارجع/.test(act)) { v = Math.min(100, v + 5); still = 0 } else if (/استدر/.test(act)) { rot = -90; draw(v, act, { rot }); return setTimeout(fin, 500) } else still++;
+        if (v <= 0) { v = 0; crash = true; draw(v, act, { crash }); return fin() }
+        draw(v, act, { rot }); k++; if (k > 45 || still > 3) return fin(); setTimeout(tick, 160) };
+      tick() };
+  },
+  rules(el, b) {
+    const sels = el.querySelectorAll('select');
+    const check = () => { let all = true, n = 0; sels.forEach((s, i) => { s.className = ''; if (!s.value) { all = false; return } n++; const ok = s.value === b.rows[i].ans; s.classList.add(ok ? 'ok' : 'no'); if (!ok) all = false });
+      if (all) { el.classList.add('done'); fb(el.querySelector('.fb'), true, b.w || 'كل القواعد صحيحة.'); star(b.id) } else if (n === sels.length) fb(el.querySelector('.fb'), false, 'غيّر الاختيار ذا الإطار الأحمر.'); else el.querySelector('.fb').textContent = '' };
+    if (st.done[b.id]) sels.forEach((s, i) => s.value = b.rows[i].ans);
+    sels.forEach(s => s.onchange = check); if (st.done[b.id]) check();
+  },
+  train(el, b) {
+    let pick = null, put = {}; const F = el.querySelector('.fb'), T = el.querySelector('.tst');
+    const items = shuffle(b.items.map((x, i) => ({ ...x, i })), 3);
+    const draw = () => {
+      el.querySelector('.pool').innerHTML = items.filter(x => put[x.i] === undefined).map(x => `<button data-i="${x.i}" class="${pick === x.i ? 'sel' : ''}">${x.s}</button>`).join('') || '<span class="note">علّمت الآلة كل الأمثلة.</span>';
+      el.querySelectorAll('.bin').forEach(bn => { const k = +bn.dataset.b; bn.querySelectorAll('span').forEach(s => s.remove()); items.filter(x => put[x.i] === k).forEach(x => { const s = document.createElement('span'); s.textContent = x.s; bn.append(s) }) }) };
+    const test = () => { const lab = items.filter(x => put[x.i] !== undefined);
+      if (b.classes.some((_, k) => !lab.some(x => put[x.i] === k))) { F.textContent = 'أعطِ الآلة مثالًا واحدًا على الأقل لكل مجموعة.'; return }
+      const d = (p, q) => p.f.reduce((s, v, j) => s + (v - q.f[j]) ** 2, 0);
+      const res = b.test.map(t => { const nn = lab.reduce((m, x) => d(x, t) < d(m, t) ? x : m); return { t, p: put[nn.i] } });
+      const good = res.filter(r => r.p === r.t.c).length;
+      T.innerHTML = `<h4>اختبار الآلة بأمثلة جديدة لم ترها من قبل</h4><div class="tr2">${res.map(r => `<div class="${r.p === r.t.c ? 'ok' : 'no'}"><span class="em">${r.t.s}</span>الآلة تقول: <b>${b.classes[r.p]}</b> ${r.p === r.t.c ? '✓' : '✗'}</div>`).join('')}</div><p><b>الدقة: ${Math.round(good / res.length * 100)}%</b> (${good} من ${res.length})</p>`;
+      const bad = lab.filter(x => put[x.i] !== x.c).length;
+      if (good === res.length && lab.length === items.length && bad) { fb(F, false, `أصابت الآلة هذه المرة، لكن في بياناتك ${bad === 1 ? 'مثالًا واحدًا' : bad + ' أمثلة'} في مجموعة خاطئة، وقد يسبب أخطاء لاحقًا. ابحث عنه وصحّحه.`); return }
+      if (good === res.length && lab.length === items.length) { el.classList.add('done'); fb(F, true, b.w || 'دربت الآلة جيدًا فأصابت في كل الأمثلة الجديدة!'); star(b.id) }
+      else if (lab.length < items.length) fb(F, false, 'علّم الآلة كل الأمثلة لتتعلم أفضل.');
+      else fb(F, false, b.hint || 'أخطأت الآلة لأن بعض الأمثلة وُضعت في مجموعة خاطئة. البيانات الخاطئة تعلّم الآلة خطأً. صحّح وأعد التدريب.') };
+    if (st.done[b.id]) items.forEach(x => put[x.i] = x.c);
+    el.querySelector('.pool').onclick = e => { const x = e.target.closest('button'); if (!x) return; pick = +x.dataset.i; draw() };
+    el.querySelector('.bins').onclick = e => { const bn = e.target.closest('.bin'); if (!bn || pick === null) return; put[pick] = +bn.dataset.b; pick = null; T.innerHTML = ''; F.textContent = ''; draw() };
+    el.querySelector('.again').onclick = () => { put = {}; pick = null; T.innerHTML = ''; F.textContent = ''; draw() };
+    el.querySelector('.trn').onclick = test;
+    draw(); if (st.done[b.id]) test();
+  },
+
+});
+/* ---------- إضافات الصف الرابع: تتبّع المتغيرات، الإحداثيات، الريموت، المنطق، الثقة، البكسلات ---------- */
+const LOGIC = { 'و': (a, b) => a && b, 'أو': (a, b) => a || b, 'و ليس': (a, b) => a && !b, 'ليس… أو': (a, b) => !a || b };
+Object.assign(R, {
+  trace: b => `<div class="blk act ${st.done[b.id] ? 'done' : ''}" data-a="${b.id}"><h3>${b.title || 'تتبّع المتغير'}</h3><p>${b.q}</p>
+    <div class="trc"><ol class="code">${b.code.map((c, i) => `<li data-l="${i}" style="padding-inline-start:${(c.match(/^ */)[0].length) * 14 + 10}px" class="${/^ *(كرّر|إذا|وإلا|عند)/.test(c) ? 'ctl' : ''}">${c.trim()}</li>`).join('')}</ol>
+    <div class="vars"><b>المتغيرات</b>${b.vars.map(v => `<div class="vb"><span>${v}</span><output data-v="${v}">؟</output></div>`).join('')}<p class="note stp">الخطوة 0 من ${b.run.length}</p>
+    <div class="cmd"><button class="pri st1">▶ نفّذ خطوة</button><button class="st0">⟲ من البداية</button></div></div></div>
+    ${b.ask ? `<p style="margin-top:12px"><b>${b.ask}</b></p><div class="opts">${b.o.map((o, i) => `<button data-i="${i}">${o}</button>`).join('')}</div>` : ''}<div class="fb"></div></div>`,
+  xy: b => `<div class="blk act ${st.done[b.id] ? 'done' : ''}" data-a="${b.id}"><h3>${b.title || 'انقل الكائن'}</h3><p>${b.q}</p>
+    <div class="xyw"><svg class="xys" viewBox="-250 -190 500 380" role="img" aria-label="مسرح mBlock بالإحداثيات"></svg>
+    <div><p class="note pos" aria-live="polite">حرّك المؤشر فوق المسرح لترى الإحداثيات.</p><div class="rule"><div><b>انتقل إلى</b></div>
+    <div>x: <select class="sx" aria-label="x"><option value="">؟</option>${b.xs.map(v => `<option>${v}</option>`).join('')}</select> &nbsp; y: <select class="sy" aria-label="y"><option value="">؟</option>${b.ys.map(v => `<option>${v}</option>`).join('')}</select></div></div>
+    <div class="cmd" style="margin-top:10px"><button class="pri go">▶ نفّذ</button></div><p class="tg"></p></div></div><div class="fb"></div></div>`,
+  remote: b => `<div class="blk act ${st.done[b.id] ? 'done' : ''}" data-a="${b.id}"><h3>${b.title || 'قُد الروبوت بالريموت'}</h3><p>${b.q}</p>
+    <div class="rmw"><div><div class="grid" style="grid-template-columns:repeat(${b.n},1fr)"></div></div>
+    <div><b>1) برمج الأزرار</b><div class="rmap">${b.keys.map((k, i) => `<label><i>${k}</i> عند ضغط الزر <select data-k="${i}"><option value="">اختر…</option>${b.opts.map(o => `<option>${o}</option>`).join('')}</select></label>`).join('')}</div>
+    <b>2) استخدم الريموت</b><div class="rpad">${b.keys.map((k, i) => `<button data-p="${i}" aria-label="زر ${k}">${k}</button>`).join('')}</div>
+    <p class="note cnt">ضغطات: 0</p><div class="cmd"><button class="rst">⟲ أعد الروبوت</button></div></div></div><div class="fb"></div></div>`,
+  logic: b => `<div class="blk act ${st.done[b.id] ? 'done' : ''}" data-a="${b.id}"><h3>${b.title || 'ابنِ الشرط المركّب'}</h3><p>${b.q}</p>
+    <div class="lgw"><div class="lgc"><button class="sw" data-s="0" aria-pressed="false">${b.A}: <b>لا</b></button>
+    <select class="op" aria-label="العملية المنطقية"><option value="">اختر…</option>${b.ops.map(o => `<option>${o}</option>`).join('')}</select>
+    <button class="sw" data-s="1" aria-pressed="false">${b.B}: <b>لا</b></button></div>
+    <div class="lamp"><svg viewBox="0 0 80 80"><circle cx="40" cy="40" r="30" class="lb"/></svg><span>${b.out}</span></div></div>
+    <table class="tt"><thead><tr><th>${b.A}</th><th>${b.B}</th><th>المطلوب</th><th>برنامجك</th></tr></thead><tbody></tbody></table>
+    <div class="cmd"><button class="pri chk">افحص كل الحالات</button></div><div class="fb"></div></div>`,
+  conf: b => `<div class="blk act ${st.done[b.id] ? 'done' : ''}" data-a="${b.id}"><h3>${b.title || 'متى يثق الروبوت بالنموذج؟'}</h3><p>${b.q}</p>
+    <label class="cfl">الروبوت ينفّذ فقط إذا كانت الثقة ≥ <output class="tv">50</output>%<input type="range" min="0" max="100" step="5" value="50" class="thr" aria-label="حد الثقة"></label>
+    <div class="cfr"></div><p class="sum"></p><div class="cmd"><button class="pri chk">اعتمد هذا الحد</button></div><div class="fb"></div></div>`,
+  pix: b => `<div class="blk act ${st.done[b.id] ? 'done' : ''}" data-a="${b.id}"><h3>${b.title || 'من الأرقام إلى الصورة'}</h3><p>${b.q} <span class="note">اضغط على المربع لتلوينه (1 = أسود، 0 = أبيض).</span></p>
+    <div class="pxw"><table class="pxn" aria-label="الأرقام">${b.target.map(r => `<tr>${[...r].map(c => `<td>${c}</td>`).join('')}</tr>`).join('')}</table>
+    <div class="pxg" style="grid-template-columns:repeat(${b.target[0].length},1fr)">${b.target.map((r, y) => [...r].map((_, x) => `<button data-x="${x}" data-y="${y}" aria-label="مربع ${y + 1}، ${x + 1}"></button>`).join('')).join('')}</div></div>
+    <div class="cmd"><button class="clr">امسح</button></div><div class="fb"></div></div>`
+});
+Object.assign(B, {
+  trace(el, b) {
+    let k = 0; const F = el.querySelector('.fb');
+    const paint = () => { const s = {}; b.run.slice(0, k).forEach(r => Object.assign(s, r[1]));
+      el.querySelectorAll('output[data-v]').forEach(o => { const v = s[o.dataset.v]; const old = o.textContent; o.textContent = v === undefined ? '؟' : v; if (old !== o.textContent && k) { o.classList.remove('fl'); void o.offsetWidth; o.classList.add('fl') } });
+      el.querySelectorAll('.code li').forEach(li => li.classList.toggle('on', k > 0 && +li.dataset.l === b.run[k - 1][0]));
+      el.querySelector('.stp').textContent = `الخطوة ${k} من ${b.run.length}` + (k === b.run.length ? ' · انتهى البرنامج' : '') };
+    el.querySelector('.st1').onclick = () => { if (k < b.run.length) { k++; paint() } };
+    el.querySelector('.st0').onclick = () => { k = 0; paint() };
+    paint();
+    const ops = el.querySelector('.opts');
+    if (!ops) { el.querySelector('.st1').addEventListener('click', () => { if (k === b.run.length) { el.classList.add('done'); fb(F, true, b.w || 'تتبعت البرنامج حتى النهاية.'); star(b.id) } }); return }
+    const done = () => ops.querySelectorAll('button').forEach((x, i) => { x.disabled = true; if (i === b.a) x.classList.add('ok') });
+    if (st.done[b.id]) { done(); fb(F, true, b.w) }
+    ops.onclick = e => { const x = e.target.closest('button'); if (!x) return; if (+x.dataset.i === b.a) { done(); el.classList.add('done'); fb(F, true, b.w); star(b.id) } else { x.classList.add('no'); x.disabled = true; fb(F, false, b.hint || 'نفّذ البرنامج خطوة خطوة وراقب جدول المتغيرات.') } };
+  },
+  xy(el, b) {
+    const svg = el.querySelector('.xys'), F = el.querySelector('.fb'), sx = el.querySelector('.sx'), sy = el.querySelector('.sy');
+    let p = [0, 0], t = st.done[b.id] ? b.targets.length : 0, busy = false;
+    const draw = () => { let h = `<rect x="-240" y="-180" width="480" height="360" fill="${b.bg || '#e0f2fe'}" rx="6"/>`;
+      for (let x = -200; x <= 200; x += 100) h += `<line x1="${x}" y1="-180" x2="${x}" y2="180" stroke="#94a3b8" stroke-width="1" stroke-dasharray="4 6"/><text x="${x}" y="172" font-size="14" text-anchor="middle" fill="#475569">${x}</text>`;
+      for (let y = -100; y <= 100; y += 100) h += `<line x1="-240" y1="${-y}" x2="240" y2="${-y}" stroke="#94a3b8" stroke-width="1" stroke-dasharray="4 6"/><text x="-232" y="${-y - 4}" font-size="14" fill="#475569">${y}</text>`;
+      h += `<line x1="-240" y1="0" x2="240" y2="0" stroke="#334155" stroke-width="2"/><line x1="0" y1="-180" x2="0" y2="180" stroke="#334155" stroke-width="2"/><text x="226" y="-6" font-size="16" font-weight="800" fill="#334155">x</text><text x="6" y="-164" font-size="16" font-weight="800" fill="#334155">y</text>`;
+      b.targets.forEach((g, i) => { if (i < t) h += `<text x="${g[0]}" y="${-g[1] + 8}" text-anchor="middle" font-size="22">✅</text>`; else if (i === t) h += `<g transform="translate(${g[0]},${-g[1]})"><circle r="22" fill="#ffc928" opacity=".5"/><text y="9" text-anchor="middle" font-size="26">${g[2] || '⭐'}</text></g>` });
+      h += `<g class="sp" transform="translate(${p[0]},${-p[1]})"><circle r="18" fill="#f59e0b" stroke="#0d1b2a" stroke-width="3"/><circle cx="-6" cy="-4" r="4" fill="#fff"/><circle cx="6" cy="-4" r="4" fill="#fff"/><path d="M-6 6q6 5 12 0" stroke="#0d1b2a" stroke-width="2" fill="none"/></g>`;
+      svg.innerHTML = h;
+      el.querySelector('.tg').innerHTML = t < b.targets.length ? `الهدف ${t + 1} من ${b.targets.length}: ${b.targets[t][3] || 'أوصل الكائن إلى ' + (b.targets[t][2] || 'النجمة')}` : '<b>وصلت إلى كل الأهداف!</b>' };
+    svg.onpointermove = e => { const r = svg.getBoundingClientRect(); const x = Math.round((e.clientX - r.left) / r.width * 500 - 250), y = -Math.round((e.clientY - r.top) / r.height * 380 - 190);
+      el.querySelector('.pos').textContent = `المؤشر عند x: ${Math.max(-240, Math.min(240, x))} ، y: ${Math.max(-180, Math.min(180, y))}` };
+    draw(); if (st.done[b.id]) fb(F, true, b.w || 'أتقنت الإحداثيات!');
+    el.querySelector('.go').onclick = () => { if (busy) return; if (!sx.value || !sy.value) { F.textContent = 'اختر قيمة x وقيمة y.'; return }
+      const q = [+sx.value, +sy.value], a = p.slice(); let i = 0; busy = true;
+      const step = () => { i++; p = [a[0] + (q[0] - a[0]) * i / 12, a[1] + (q[1] - a[1]) * i / 12]; draw(); if (i < 12) return setTimeout(step, 30); busy = false; p = q;
+        if (t >= b.targets.length) return; const g = b.targets[t];
+        if (q[0] === g[0] && q[1] === g[1]) { t++; draw(); if (t === b.targets.length) { el.classList.add('done'); fb(F, true, b.w || 'أتقنت الإحداثيات!'); star(b.id) } else fb(F, true, 'وصلت! انظر إلى الهدف التالي.') }
+        else fb(F, false, q[0] !== g[0] && q[1] !== g[1] ? 'x و y كلاهما يحتاج تعديلًا.' : q[0] !== g[0] ? 'y صحيح، لكن x يحتاج تعديلًا (x للأفقي: يمين ويسار).' : 'x صحيح، لكن y يحتاج تعديلًا (y للرأسي: أعلى وأسفل).') };
+      step() };
+  },
+  remote(el, b) {
+    const g = el.querySelector('.grid'), F = el.querySelector('.fb'), sels = el.querySelectorAll('.rmap select');
+    const D = { U: [-1, 0, 0], R: [0, 1, 90], D: [1, 0, 180], L: [0, -1, 270] }, ORD = ['U', 'R', 'D', 'L'];
+    let pos, n = 0, won = !!st.done[b.id];
+    const wall = (r, c) => (b.walls || []).some(w => w[0] === r && w[1] === c);
+    const reset = () => { pos = { r: b.start[0], c: b.start[1], d: b.start[2] || 'U' }; n = 0 };
+    const robot = d => `<svg viewBox="0 0 40 40" style="transform:rotate(${D[d][2]}deg)"><rect x="8" y="10" width="24" height="24" rx="6" fill="var(--c)"/><rect x="4" y="12" width="5" height="18" rx="2" fill="#111"/><rect x="31" y="12" width="5" height="18" rx="2" fill="#111"/><circle cx="15" cy="12" r="4" fill="#fff"/><circle cx="25" cy="12" r="4" fill="#fff"/><path d="M20 1l6 7h-12z" fill="#ffc928"/></svg>`;
+    const draw = () => { let h = ''; for (let r = 0; r < b.n; r++)for (let c = 0; c < b.n; c++) { const gl = b.goal[0] === r && b.goal[1] === c;
+        h += `<div class="${wall(r, c) ? 'w' : gl ? 'g' : ''}">${pos.r === r && pos.c === c ? robot(pos.d) : gl ? `<span style="font-size:22px">${b.goalArt || '⭐'}</span>` : ''}</div>` }
+      g.innerHTML = h; el.querySelector('.cnt').textContent = `ضغطات: ${n}` };
+    if (won) sels.forEach((s, i) => s.value = b.ans ? b.ans[i] : '');
+    reset(); draw(); if (won) fb(F, true, b.w || 'قدت الروبوت بنجاح!');
+    el.querySelector('.rst').onclick = () => { reset(); draw(); F.textContent = '' };
+    sels.forEach(s => s.onchange = () => { reset(); draw(); F.textContent = '' });
+    el.querySelector('.rpad').onclick = e => { const x = e.target.closest('[data-p]'); if (!x) return; const act = sels[+x.dataset.p].value;
+      if (!act) { F.textContent = 'هذا الزر لم يُبرمج بعد! اختر له أمرًا أولًا.'; return }
+      n++; let mv = null;
+      if (/تقدّم/.test(act)) mv = D[pos.d]; else if (/ارجع/.test(act)) mv = D[pos.d].map((v, j) => j < 2 ? -v : v);
+      else if (/يمين/.test(act)) pos.d = ORD[(ORD.indexOf(pos.d) + 1) % 4]; else if (/يسار/.test(act)) pos.d = ORD[(ORD.indexOf(pos.d) + 3) % 4];
+      if (/جرس|زمّر/.test(act)) F.textContent = '🔔 بيب بيب!'; else F.textContent = '';
+      if (/توقّف/.test(act)) F.textContent = 'الروبوت متوقف.';
+      if (mv) { const nr = pos.r + mv[0], nc = pos.c + mv[1]; if (nr < 0 || nc < 0 || nr >= b.n || nc >= b.n || wall(nr, nc)) { fb(F, false, 'اصطدام! الطريق مغلق في هذا الاتجاه.'); draw(); return } pos.r = nr; pos.c = nc }
+      draw();
+      if (pos.r === b.goal[0] && pos.c === b.goal[1]) {
+        const ok = !b.ans || [...sels].every((s, i) => s.value === b.ans[i]);
+        if (!ok) { fb(F, false, 'وصلت، لكن برمجة بعض الأزرار غير منطقية للسائق. اجعل كل سهم يفعل ما يدل عليه شكله، ثم أعد المحاولة.'); return }
+        el.classList.add('done'); fb(F, true, (b.w || 'وصلت إلى الهدف!') + ` (${n} ضغطة)`); star(b.id) } };
+  },
+  logic(el, b) {
+    const F = el.querySelector('.fb'), op = el.querySelector('.op'), sw = [0, 0], cases = [[0, 0], [0, 1], [1, 0], [1, 1]];
+    const out = () => op.value ? !!LOGIC[op.value](!!sw[0], !!sw[1]) : null;
+    const draw = (full) => { el.querySelectorAll('.sw').forEach((x, i) => { x.querySelector('b').textContent = sw[i] ? 'نعم' : 'لا'; x.setAttribute('aria-pressed', !!sw[i]); x.classList.toggle('on', !!sw[i]) });
+      const o = out(); el.querySelector('.lb').setAttribute('fill', o ? '#ffc928' : '#cbd5e1'); el.querySelector('.lamp').classList.toggle('on', !!o);
+      el.querySelector('tbody').innerHTML = cases.map(([a, c], i) => { const mine = op.value ? LOGIC[op.value](!!a, !!c) : null; const cur = a === sw[0] && c === sw[1];
+        return `<tr class="${cur ? 'cur' : ''}"><td>${a ? 'نعم' : 'لا'}</td><td>${c ? 'نعم' : 'لا'}</td><td>${b.want[i] ? 'يعمل' : 'لا يعمل'}</td><td class="${full && mine !== null ? (mine === !!b.want[i] ? 'ok' : 'no') : ''}">${mine === null ? '—' : mine ? 'يعمل' : 'لا يعمل'}</td></tr>` }).join('') };
+    if (st.done[b.id]) op.value = b.ans;
+    el.querySelectorAll('.sw').forEach(x => x.onclick = () => { sw[+x.dataset.s] ^= 1; draw() });
+    op.onchange = () => { F.textContent = ''; draw() };
+    el.querySelector('.chk').onclick = () => { if (!op.value) { F.textContent = 'اختر العملية أولًا.'; return } draw(1);
+      const good = cases.every(([a, c], i) => LOGIC[op.value](!!a, !!c) === !!b.want[i]);
+      if (good) { el.classList.add('done'); fb(F, true, b.w || 'شرطك صحيح في كل الحالات!'); star(b.id) } else fb(F, false, 'في بعض الحالات (ذات الإطار الأحمر) يتصرف برنامجك بشكل مختلف عن المطلوب.') };
+    draw(st.done[b.id]); if (st.done[b.id]) fb(F, true, b.w || 'شرطك صحيح في كل الحالات!');
+  },
+  conf(el, b) {
+    const F = el.querySelector('.fb'), sl = el.querySelector('.thr'); if (st.done[b.id] && b.ans !== undefined) sl.value = b.ans;
+    const calc = () => { const t = +sl.value; let good = 0, bad = 0, skip = 0;
+      const rows = b.items.map(x => { const act = x.c >= t, ok = x.pred === x.truth; if (act) ok ? good++ : bad++; else skip++;
+        return `<div class="cr ${act ? (ok ? 'ok' : 'no') : 'sk'}"><span class="em">${x.s}</span><span>النموذج: <b>${x.pred}</b></span><span class="cb"><i style="width:${x.c}%"></i><em>${x.c}%</em></span><span>${act ? (ok ? '✓ نفّذ أمرًا صحيحًا' : '✗ نفّذ أمرًا خاطئًا') : '… لم يتحرك (غير متأكد)'}</span></div>` }).join('');
+      el.querySelector('.tv').textContent = t; el.querySelector('.cfr').innerHTML = rows;
+      el.querySelector('.sum').innerHTML = `أوامر صحيحة: <b>${good}</b> · أوامر خاطئة: <b>${bad}</b> · لم يتحرك: <b>${skip}</b>`; return { good, bad } };
+    sl.oninput = () => { calc(); F.textContent = '' }; calc(); if (st.done[b.id]) fb(F, true, b.w);
+    el.querySelector('.chk').onclick = () => { const { good, bad } = calc();
+      if (bad === 0 && good >= b.min) { el.classList.add('done'); fb(F, true, b.w || 'حدّ ثقة مناسب!'); star(b.id) }
+      else fb(F, false, bad ? 'الروبوت ما زال ينفّذ أوامر خاطئة. ارفع الحد.' : 'الروبوت لا ينفّذ إلا القليل لأنه حذر جدًا. اخفض الحد قليلًا.') };
+  },
+  pix(el, b) {
+    const F = el.querySelector('.fb'), cells = el.querySelectorAll('.pxg button');
+    const chk = () => { const ok = [...cells].every(c => (c.classList.contains('on') ? '1' : '0') === b.target[+c.dataset.y][+c.dataset.x]);
+      if (ok) { el.classList.add('done'); fb(F, true, b.w || 'ظهرت الصورة!'); star(b.id) } else F.textContent = '' };
+    if (st.done[b.id]) { cells.forEach(c => c.classList.toggle('on', b.target[+c.dataset.y][+c.dataset.x] === '1')); fb(F, true, b.w || 'ظهرت الصورة!') }
+    el.querySelector('.pxg').onclick = e => { const c = e.target.closest('button'); if (!c) return; c.classList.toggle('on'); chk() };
+    el.querySelector('.clr').onclick = () => { cells.forEach(c => c.classList.remove('on')); F.textContent = '' };
+  }
+});
+/* ---------- إضافات الصف الرابع (الترم الثاني): القلم والكتل الخاصة، القوائم، الرسوم البيانية، المسافة والزاوية، الأوامر الصوتية ---------- */
+const opt = (a, sel) => a.map(v => `<option ${String(v) === String(sel) ? 'selected' : ''}>${v}</option>`).join('');
+Object.assign(R, {
+  pen: b => `<div class="blk act ${st.done[b.id] ? 'done' : ''}" data-a="${b.id}"><h3>${b.title || 'ارسم بالقلم'}</h3><p>${b.q} <span class="note">الخط المتقطع هو الشكل المطلوب. اضغط على أي أمر في البرنامج لحذفه.</span></p>
+    <div class="pnw"><svg class="pns" viewBox="-160 -160 320 320" role="img" aria-label="لوحة الرسم"></svg>
+    <div><div class="ppal"><div><button class="pb" data-k="F">تقدّم</button><select class="pl" aria-label="عدد الخطوات">${opt(b.lens || [40, 60, 80], (b.lens || [60])[0])}${b.param ? `<option>${b.param}</option>` : ''}</select> خطوة</div>
+    <div><button class="pb" data-k="R">↷ استدر يمينًا</button><button class="pb" data-k="L">↶ استدر يسارًا</button><select class="pa" aria-label="الزاوية">${opt(b.angs || [90])}</select> درجة</div>
+    ${b.fn ? `<div><button class="pb fnb" data-k="C">استدعِ «${b.fn}»</button>${b.param ? `${b.param}: <select class="pp" aria-label="${b.param}">${opt(b.pvals || b.lens)}</select>` : ''}</div>` : ''}</div>
+    ${b.fn ? `<div class="pto" role="group" aria-label="أين تضيف الأوامر؟"><span>أضيف الأوامر إلى:</span><button class="ptg on" data-t="def">تعريف «${b.fn}»</button><button class="ptg" data-t="main">البرنامج الرئيسي</button></div>
+    <div class="pbox def"><b>عرّف «${b.fn}»${b.param ? ` (${b.param})` : ''}</b><label class="loopsel">🔁 كرّر <select class="dl">${opt([1, 2, 3, 4, 5, 6], 1)}</select> مرات</label><div class="pls" data-l="def"></div></div>` : ''}
+    <div class="pbox main"><b>${b.fn ? 'البرنامج الرئيسي' : 'البرنامج'}: عند الضغط على العلم الأخضر</b>${b.loop ? `<label class="loopsel">🔁 كرّر <select class="ml">${opt([1, 2, 3, 4, 5, 6], 1)}</select> مرات</label>` : ''}<div class="pls" data-l="main"></div></div>
+    <div class="cmd"><button class="pri go">▶ ارسم</button><button class="clr">امسح البرنامج</button></div></div></div><div class="fb"></div></div>`,
+  lst: b => `<div class="blk act ${st.done[b.id] ? 'done' : ''}" data-a="${b.id}"><h3>${b.title || 'عدّل القائمة'}</h3><p>${b.q}</p>
+    <div class="lsw"><div><div class="lsv"></div><p class="note">المطلوب: <span class="lgoal">${b.goal.map((x, i) => `<i>${i + 1}. ${x}</i>`).join('')}</span></p></div>
+    <div class="lsops">${(b.ops || ['add', 'del', 'ins', 'rep']).map(o => ({
+      add: `<div><button data-o="add">أضف</button><select class="v" aria-label="العنصر">${opt(b.vals)}</select> إلى «${b.name}»</div>`,
+      del: `<div><button data-o="del">احذف العنصر رقم</button><select class="i" aria-label="الرقم"></select> من «${b.name}»</div>`,
+      ins: `<div><button data-o="ins">أدرج</button><select class="v" aria-label="العنصر">${opt(b.vals)}</select> في الموضع <select class="i" aria-label="الموضع"></select></div>`,
+      rep: `<div><button data-o="rep">استبدل العنصر رقم</button><select class="i" aria-label="الرقم"></select> بـ <select class="v" aria-label="العنصر">${opt(b.vals)}</select></div>`,
+      clr: `<div><button data-o="clr">احذف كل عناصر «${b.name}»</button></div>`
+    })[o]).join('')}<ol class="lslog" aria-label="الأوامر التي نفذتها"></ol><div class="cmd"><button class="rst">⟲ ابدأ من جديد</button></div></div></div><div class="fb"></div></div>`,
+  chart: b => { const mx = Math.max(...b.data) * 1.15, W = 60 * b.data.length + 40;
+    return `<div class="blk act ${st.done[b.id] ? 'done' : ''}" data-a="${b.id}"><h3>${b.title || 'اقرأ الرسم البياني'}</h3><p>${b.q}</p>
+    <figure class="chw"><svg viewBox="0 0 ${W} 240" role="img" aria-label="رسم بياني بالأعمدة: ${b.labels.map((l, i) => l + ' ' + b.data[i]).join('، ')}">
+    ${[0, .25, .5, .75, 1].map(f => `<line x1="30" x2="${W - 6}" y1="${200 - f * 180}" y2="${200 - f * 180}" stroke="var(--line)"/>`).join('')}
+    ${b.data.map((v, i) => { const h = v / mx * 180, x = 40 + i * 60; return `<rect x="${x}" y="${200 - h}" width="40" height="${h}" rx="5" fill="${b.color || 'var(--c)'}"/><text x="${x + 20}" y="${194 - h}" text-anchor="middle" font-size="15" font-weight="800" fill="currentColor">${v}</text><text x="${x + 20}" y="222" text-anchor="middle" font-size="13" fill="currentColor">${b.labels[i]}</text>` }).join('')}
+    </svg>${b.cap ? `<figcaption>${b.cap}</figcaption>` : ''}</figure>
+    <div class="rls">${b.rows.map((r, i) => `<div class="rr"><div class="rt">${r.s}</div><select data-s="${i}" aria-label="${r.s.replace(/<[^>]+>/g, '').replace(/"/g, '')}"><option value="">اختر…</option>${opt(r.o || b.opts)}</select></div>`).join('')}</div><div class="fb"></div></div>` },
+  drive: b => { const turn = b.mode === 'turn', u = turn ? 'درجة' : 'سم';
+    return `<div class="blk act ${st.done[b.id] ? 'done' : ''}" data-a="${b.id}"><h3>${b.title || (turn ? 'انعطف بدقة' : 'أوصل الروبوت بدقة')}</h3><p>${b.q}</p>
+    <div class="dvw"><svg class="dvs" viewBox="${turn ? '-130 -130 260 260' : '0 0 520 170'}" role="img" aria-label="${turn ? 'منقلة' : 'مسار بمسطرة'}"></svg>
+    <div><div class="cal"><b>قياساتنا</b>${b.speeds.map(s => `<span>بسرعة ${s}% ← ${b.cal[s]} ${u} في الثانية</span>`).join('')}</div>
+    <div class="rule"><div><b>${turn ? 'استدر يمينًا' : 'تقدّم'}</b> بسرعة <select class="ds" aria-label="السرعة">${opt(b.speeds)}</select>% لمدة <select class="dt" aria-label="الزمن"><option value="">؟</option>${opt(b.times)}</select> ثانية</div>
+    <p class="rd">${turn ? 'الزاوية' : 'المسافة'} = ${turn ? 'سرعة الدوران' : 'السرعة'} × الزمن = <b class="calc">—</b> ${u}</p></div>
+    <div class="cmd"><button class="pri go">▶ نفّذ</button><button class="rst">⟲ أعد الروبوت</button></div><p class="tg"></p></div></div><div class="fb"></div></div>` },
+  voice: b => `<div class="blk act ${st.done[b.id] ? 'done' : ''}" data-a="${b.id}"><h3>${b.title || 'برمج الأوامر الصوتية'}</h3><p>${b.q} <span class="note">يفحص البرنامج القواعد من الأعلى إلى الأسفل وينفّذ أول قاعدة تتحقق.</span></p>
+    <div class="vcw"><div class="vrules">${Array.from({ length: b.n }, (_, i) => `<div><b>${i ? 'وإلا إذا' : 'إذا'}</b> كان النص المسموع يحتوي على <select class="vw" data-r="${i}" aria-label="الكلمة ${i + 1}"><option value="">اختر…</option>${opt(b.words)}</select> فإن <select class="va" data-r="${i}" aria-label="الأمر ${i + 1}"><option value="">اختر…</option>${opt(b.acts)}</select></div>`).join('')}
+    <div><b>وإلا</b> <select class="ve" aria-label="الأمر عندما لا تتحقق أي قاعدة"><option value="">اختر…</option>${opt(b.acts)}</select></div></div>
+    <div class="cmd"><button class="pri go">🎤 اختبر الجمل</button></div><div class="vtests"></div></div><div class="fb"></div></div>`
+});
+Object.assign(B, {
+  pen(el, b) {
+    const svg = el.querySelector('.pns'), F = el.querySelector('.fb'); let to = b.fn ? 'def' : 'main', busy = false;
+    const P = { def: (b.def0 || []).slice(), main: (b.main0 || []).slice() };
+    const lab = c => c.k === 'F' ? `تقدّم ${c.v}` : c.k === 'R' ? `↷ ${c.v}°` : c.k === 'L' ? `↶ ${c.v}°` : `«${b.fn}»${b.param ? ' ' + c.v : ''}`;
+    const list = () => el.querySelectorAll('.pls').forEach(l => { const a = P[l.dataset.l]; l.innerHTML = a.map((c, i) => `<span data-i="${i}" class="k${c.k}">${lab(c)}</span>`).join('') || '<em class="note">فارغ</em>' });
+    const expand = (D, M, dl, ml) => { const out = []; let err = '';
+      for (let r = 0; r < ml; r++) M.forEach(c => { if (c.k === 'C') { for (let j = 0; j < dl; j++) D.forEach(d => out.push(d.k === 'F' && d.v === b.param ? { k: 'F', v: +c.v } : d)) } else { if (c.k === 'F' && c.v === b.param) err = `«${b.param}» يُستخدم داخل تعريف الكتلة فقط.`; out.push(c) } });
+      return { out, err } };
+    const walk = cmds => { let x = 0, y = 0, h = 0; const seg = [];
+      cmds.forEach(c => { if (c.k === 'R') h += +c.v; else if (c.k === 'L') h -= +c.v; else if (c.k === 'F') { const r = h * Math.PI / 180, nx = x + Math.sin(r) * c.v, ny = y - Math.cos(r) * c.v; seg.push([x, y, nx, ny]); x = nx; y = ny } });
+      return { seg, x, y, h } };
+    const key = s => { const p = [[s[0], s[1]], [s[2], s[3]]].map(q => q.map(v => Math.round(v) + 0).join(',')).sort(); return p.join('|') };
+    const T = walk(b.target);
+    const tset = new Set(T.seg.filter(s => Math.hypot(s[2] - s[0], s[3] - s[1]) > .5).map(key));
+    const sc = (() => { const all = T.seg.flat(); const m = Math.max(60, ...all.map(Math.abs)); return Math.min(1.6, 130 / m) })();
+    const pth = (segs, cls) => segs.map(s => `<line x1="${s[0] * sc}" y1="${s[1] * sc}" x2="${s[2] * sc}" y2="${s[3] * sc}" class="${cls}"/>`).join('');
+    const bot = (x, y, h) => `<g transform="translate(${x * sc},${y * sc}) rotate(${h})"><path d="M0-13l10 18H-10z" fill="var(--c)" stroke="#fff" stroke-width="2"/><circle r="3" fill="#ffc928"/></g>`;
+    const draw = (segs = [], x = 0, y = 0, h = 0) => { svg.innerHTML = `<rect x="-160" y="-160" width="320" height="320" fill="#fffdf5"/>${pth(T.seg, 'tgt')}${pth(segs, 'ink')}${bot(x, y, h)}` };
+    draw(st.done[b.id] ? T.seg : []); list(); if (st.done[b.id]) fb(F, true, b.w || 'رسمت الشكل المطلوب!');
+    el.querySelectorAll('.ptg').forEach(t => t.onclick = () => { to = t.dataset.t; el.querySelectorAll('.ptg').forEach(x => x.classList.toggle('on', x === t)); el.querySelector('.fnb').disabled = to === 'def' });
+    if (b.fn) el.querySelector('.fnb').disabled = true;
+    el.querySelector('.ppal').onclick = e => { const x = e.target.closest('.pb'); if (!x || busy) return; const k = x.dataset.k;
+      if (P[to].length >= 12) { F.textContent = 'وصلت للحد الأقصى من الأوامر.'; return }
+      const v = k === 'F' ? el.querySelector('.pl').value : k === 'C' ? (b.param ? el.querySelector('.pp').value : '') : el.querySelector('.pa').value;
+      P[to].push({ k, v: k !== 'C' && v !== b.param ? +v : v }); list(); F.textContent = '' };
+    el.querySelectorAll('.pls').forEach(l => l.onclick = e => { const s = e.target.closest('[data-i]'); if (!s || busy) return; P[l.dataset.l].splice(+s.dataset.i, 1); list() });
+    el.querySelector('.clr').onclick = () => { if (busy) return; P.def = []; P.main = []; list(); draw(); F.textContent = '' };
+    el.querySelector('.go').onclick = () => { if (busy) return;
+      if (!P.main.length) { F.textContent = 'البرنامج الرئيسي فارغ.'; return }
+      const dl = b.fn ? +el.querySelector('.dl').value : 1, ml = b.loop ? +el.querySelector('.ml').value : 1;
+      const { out, err } = expand(P.def, P.main, dl, ml); if (err) { fb(F, false, err); return }
+      const W = walk(out); let i = 0; busy = true; F.textContent = '';
+      const tick = () => { const part = walk(out.slice(0, i)); draw(part.seg, part.x, part.y, part.h);
+        if (i++ < out.length) return setTimeout(tick, Math.max(40, Math.min(220, 2400 / out.length)));
+        busy = false; const mine = new Set(W.seg.filter(s => Math.hypot(s[2] - s[0], s[3] - s[1]) > .5).map(key));
+        const same = mine.size === tset.size && [...mine].every(k => tset.has(k));
+        if (!same) { fb(F, false, [...tset].every(k => mine.has(k)) ? 'رسمت الشكل، لكن معه خطوطًا زائدة.' : 'الرسم لا يطابق الشكل المطلوب. راقب الأطوال والزوايا واتجاه الدوران.'); return }
+        if (b.needFn && !P.main.some(c => c.k === 'C')) { fb(F, false, `الشكل صحيح! لكن المهمة أن تستخدم الكتلة الخاصة «${b.fn}» في البرنامج الرئيسي.`); return }
+        if (b.maxMain && P.main.length > b.maxMain) { fb(F, false, `الشكل صحيح، لكن البرنامج الرئيسي فيه ${P.main.length} أوامر. اختصره إلى ${b.maxMain} أو أقل باستخدام «كرّر»${b.fn ? ' والكتلة الخاصة' : ''}.`); return }
+        if (b.maxDef && P.def.length > b.maxDef) { fb(F, false, `الشكل صحيح، لكن التعريف طويل. اختصره إلى ${b.maxDef} أوامر باستخدام «كرّر».`); return }
+        el.classList.add('done'); fb(F, true, b.w || 'رسمت الشكل المطلوب!'); star(b.id) };
+      tick() };
+  },
+  lst(el, b) {
+    const F = el.querySelector('.fb'), log = el.querySelector('.lslog'); let L2 = b.start.slice(), won = !!st.done[b.id];
+    const eq = () => L2.length === b.goal.length && L2.every((x, i) => x === b.goal[i]);
+    const draw = () => { el.querySelector('.lsv').innerHTML = `<div class="lsh">${b.name}</div><ol>${L2.map(x => `<li>${x}</li>`).join('') || '<li class="emp">(فارغة)</li>'}</ol><div class="lsh">الطول: ${L2.length}</div>`;
+      el.querySelectorAll('select.i').forEach(s => { const v = s.value; const n = s.closest('div').querySelector('[data-o]').dataset.o === 'ins' ? L2.length + 1 : L2.length; s.innerHTML = Array.from({ length: n }, (_, i) => `<option ${String(i + 1) === v ? 'selected' : ''}>${i + 1}</option>`).join('') }) };
+    if (won) { L2 = b.goal.slice(); fb(F, true, b.w || 'القائمة كما هو مطلوب!') }
+    draw();
+    el.querySelector('.lsops').onclick = e => { const x = e.target.closest('[data-o]'); if (!x) return; const row = x.closest('div'), o = x.dataset.o;
+      const v = row.querySelector('.v')?.value, i = +(row.querySelector('.i')?.value || 0);
+      if (o !== 'add' && o !== 'clr' && !i) { F.textContent = 'القائمة فارغة: لا يوجد عنصر بهذا الرقم.'; return }
+      if (o === 'add') L2.push(v); if (o === 'del') L2.splice(i - 1, 1); if (o === 'ins') L2.splice(i - 1, 0, v); if (o === 'rep') L2[i - 1] = v; if (o === 'clr') L2 = [];
+      log.insertAdjacentHTML('beforeend', `<li>${{ add: `أضف ${v}`, del: `احذف العنصر ${i}`, ins: `أدرج ${v} في الموضع ${i}`, rep: `استبدل العنصر ${i} بـ ${v}`, clr: 'احذف الكل' }[o]}</li>`);
+      draw();
+      if (eq()) { if (b.max && log.children.length > b.max) { fb(F, false, `وصلت إلى القائمة المطلوبة في ${log.children.length} أوامر. هل تستطيع في ${b.max} فقط؟ اضغط «ابدأ من جديد».`); return }
+        el.classList.add('done'); fb(F, true, b.w || 'القائمة كما هو مطلوب!'); star(b.id) } else F.textContent = '' };
+    el.querySelector('.rst').onclick = () => { L2 = b.start.slice(); log.innerHTML = ''; F.textContent = ''; draw() };
+  },
+  chart(el, b) {
+    const F = el.querySelector('.fb'), sels = el.querySelectorAll('select[data-s]');
+    const chk = () => { let all = true; sels.forEach(s => { const r = b.rows[+s.dataset.s]; s.classList.remove('ok', 'no'); if (!s.value) { all = false; return } if (s.value === String(r.ans)) s.classList.add('ok'); else { s.classList.add('no'); all = false } });
+      if (all) { el.classList.add('done'); fb(F, true, b.w || 'قرأت البيانات قراءة صحيحة!'); star(b.id) } else if ([...sels].every(s => s.value)) fb(F, false, 'بعض الإجابات (ذات الإطار الأحمر) تحتاج مراجعة. انظر إلى طول الأعمدة.'); else F.textContent = '' };
+    if (st.done[b.id]) sels.forEach(s => s.value = String(b.rows[+s.dataset.s].ans));
+    sels.forEach(s => s.onchange = chk); if (st.done[b.id]) chk();
+  },
+  drive(el, b) {
+    const svg = el.querySelector('.dvs'), F = el.querySelector('.fb'), ds = el.querySelector('.ds'), dt = el.querySelector('.dt'), turn = b.mode === 'turn';
+    let pos = 0, t = st.done[b.id] ? b.targets.length : 0, busy = false;
+    const calc = () => { const v = dt.value ? b.cal[ds.value] * +dt.value : null; el.querySelector('.calc').textContent = v === null ? '—' : Math.round(v * 10) / 10; return v };
+    const draw = () => { let h = '';
+      if (turn) { h += `<circle r="110" fill="#fffdf5" stroke="var(--line)" stroke-width="3"/>`;
+        for (let a = 0; a < 360; a += 15) { const r = a * Math.PI / 180, l = a % 45 ? 100 : 90; h += `<line x1="${Math.sin(r) * l}" y1="${-Math.cos(r) * l}" x2="${Math.sin(r) * 110}" y2="${-Math.cos(r) * 110}" stroke="#94a3b8" stroke-width="${a % 90 ? 1.5 : 3}"/>`; if (!(a % 90)) h += `<text x="${Math.sin(r) * 76}" y="${-Math.cos(r) * 76 + 6}" text-anchor="middle" font-size="15" font-weight="800" fill="#475569">${a}°</text>` }
+        if (t < b.targets.length) { const r = b.targets[t].d * Math.PI / 180; h += `<line x1="0" y1="0" x2="${Math.sin(r) * 108}" y2="${-Math.cos(r) * 108}" stroke="#ffc928" stroke-width="10" stroke-linecap="round" opacity=".8"/>` }
+        h += `<g transform="rotate(${pos})"><rect x="-26" y="-22" width="52" height="46" rx="10" fill="var(--c)"/><rect x="-32" y="-16" width="8" height="34" rx="3" fill="#111"/><rect x="24" y="-16" width="8" height="34" rx="3" fill="#111"/><path d="M0-48l10 16h-20z" fill="#e11d48"/><line x1="0" y1="-22" x2="0" y2="-34" stroke="#e11d48" stroke-width="4"/></g>` }
+      else { const L = b.len || 120, k = 440 / L, x0 = 56;
+        h += `<rect x="0" y="60" width="520" height="56" fill="#e2e8f0" rx="8"/>`;
+        for (let c = 0; c <= L; c += 10) h += `<line x1="${x0 + c * k}" y1="116" x2="${x0 + c * k}" y2="${c % 50 ? 126 : 134}" stroke="#475569" stroke-width="2"/>${c % 20 ? '' : `<text x="${x0 + c * k}" y="152" text-anchor="middle" font-size="14" fill="currentColor">${c}</text>`}`;
+        b.targets.forEach((g, i) => h += `<g transform="translate(${x0 + g.d * k},30)" opacity="${i < t ? .45 : 1}"><rect x="-16" y="0" width="32" height="26" fill="${g.c || '#7c3aed'}"/><path d="M-20 2L0-16 20 2z" fill="#ffc928"/><text y="20" text-anchor="middle" font-size="14" fill="#fff" font-weight="800">${i < t ? '✓' : i + 1}</text></g><line x1="${x0 + g.d * k}" y1="58" x2="${x0 + g.d * k}" y2="116" stroke="${g.c || '#7c3aed'}" stroke-width="3" stroke-dasharray="5 4"/>`);
+        h += `<g transform="translate(${x0 + pos * k},88)"><rect x="-36" y="-20" width="36" height="40" rx="8" fill="var(--c)"/><circle cx="-24" cy="20" r="7" fill="#111"/><circle cx="-8" cy="20" r="7" fill="#111"/><line x1="0" y1="-26" x2="0" y2="26" stroke="#e11d48" stroke-width="3"/></g>` }
+      svg.innerHTML = h;
+      el.querySelector('.tg').innerHTML = t < b.targets.length ? `المهمة ${t + 1} من ${b.targets.length}: ${b.targets[t].s}` : '<b>أنجزت كل المهام!</b>' };
+    draw(); if (st.done[b.id]) fb(F, true, b.w || 'حركة دقيقة!');
+    ds.onchange = dt.onchange = () => { calc(); F.textContent = '' };
+    el.querySelector('.rst').onclick = () => { if (busy) return; pos = 0; draw(); F.textContent = '' };
+    el.querySelector('.go').onclick = () => { if (busy) return; const v = calc(); if (v === null) { F.textContent = 'اختر الزمن أولًا.'; return }
+      const g = t < b.targets.length ? b.targets[t] : null, from = turn ? 0 : pos, to = from + v; let i = 0; busy = true;
+      if (turn) pos = 0;
+      const step = () => { i++; pos = from + (to - from) * i / 20; draw(); if (i < 20) return setTimeout(step, 40); busy = false; pos = to; if (!g) return;
+        const goal = turn ? g.d : g.d;
+        if (Math.abs(to - goal) < .01) { t++; if (turn) pos = 0; draw(); if (t === b.targets.length) { el.classList.add('done'); fb(F, true, b.w || 'حركة دقيقة!'); star(b.id) } else fb(F, true, 'بالضبط! انظر إلى المهمة التالية.') }
+        else { fb(F, false, (to > goal ? `تجاوز الهدف بمقدار ${Math.round((to - goal) * 10) / 10}` : `توقف قبل الهدف بمقدار ${Math.round((goal - to) * 10) / 10}`) + (turn ? ' درجة.' : ' سم. اضغط «أعد الروبوت» وجرّب.')); if (turn) setTimeout(() => { if (!busy) { pos = 0; draw() } }, 1200) } };
+      step() };
+  },
+  voice(el, b) {
+    const F = el.querySelector('.fb'), out = el.querySelector('.vtests');
+    const run = () => { const rules = [...el.querySelectorAll('.vw')].map((w, i) => [w.value, el.querySelectorAll('.va')[i].value]), els = el.querySelector('.ve').value;
+      let good = 0; out.innerHTML = b.tests.map(x => { const m = rules.find(r => r[0] && x.say.includes(r[0])); const act = m ? m[1] || '—' : els || '—'; const ok = act === x.want; if (ok) good++;
+        return `<div class="${ok ? 'ok' : 'no'}"><span class="em">🗣️</span><span>«${x.say}»</span><span>← <b>${act}</b></span><span>${ok ? '✓' : '✗ المطلوب: ' + x.want}</span></div>` }).join('');
+      return good === b.tests.length };
+    if (st.done[b.id] && b.ans) { el.querySelectorAll('.vw').forEach((s, i) => s.value = b.ans[i]?.[0] || ''); el.querySelectorAll('.va').forEach((s, i) => s.value = b.ans[i]?.[1] || ''); el.querySelector('.ve').value = b.ansElse || ''; run(); fb(F, true, b.w || 'الروبوت يفهم كل الجمل!') }
+    el.querySelectorAll('select').forEach(s => s.onchange = () => { F.textContent = ''; out.innerHTML = '' });
+    el.querySelector('.go').onclick = () => { if (run()) { el.classList.add('done'); fb(F, true, b.w || 'الروبوت يفهم كل الجمل!'); star(b.id) } else fb(F, false, b.hint || 'بعض الجمل نُفّذ لها أمر غير مطلوب. راجع الكلمات وترتيب القواعد.') };
+  }
+});
+/* ===== إضافات الصف الخامس - الترم الأول: pctl fsm bits relay tree knn ===== */
+Object.assign(R, {
+  pctl: b => { const p = b.mode === 'p';
+    return `<div class="blk act ${st.done[b.id] ? 'done' : ''}" data-a="${b.id}"><h3>${b.title || (p ? 'اضبط التحكم التناسبي' : 'جرّب التحكم تشغيل/إيقاف')}</h3><p>${b.q}</p>
+    <div class="pcw"><div><svg class="pcs" viewBox="0 0 520 110" role="img" aria-label="الروبوت والجدار"></svg><svg class="pcg" viewBox="0 0 520 200" role="img" aria-label="رسم المسافة مع الزمن"></svg></div>
+    <div><div class="rule">${p ? `<div><b>كرّر دائمًا</b></div><div>الخطأ = المسافة − ${b.target}</div><div>السرعة = الخطأ × <select class="pk" aria-label="المعامل"><option value="">؟</option>${opt(b.ks)}</select></div><div>تحرّك بالسرعة (موجبة = للأمام، سالبة = للخلف)</div>`
+      : `<div><b>كرّر دائمًا</b></div><div><b>إذا</b> المسافة أكبر من ${b.target} <b>فإن</b> تقدّم بسرعة <select class="pk" aria-label="السرعة"><option value="">؟</option>${opt(b.ks)}</select>%</div><div><b>وإلا</b> ${b.stop ? 'توقف' : 'ارجع للخلف بالسرعة نفسها'}</div>`}
+    <p class="rd">المسافة: <b class="pv">${b.start}</b> سم · السرعة: <b class="ps">0</b>%</p></div>
+    <p class="note">${b.goal || `الهدف: يقف الروبوت عند ${b.target} سم تقريبًا (± ${b.tol || 2}) خلال ${(b.N || 80) / 10} ثوانٍ، ولا يعبر الشريط الأصفر.`}</p>
+    <div class="cmd"><button class="pri go">▶ شغّل</button></div><ol class="pclog" aria-label="تجاربي"></ol></div></div><div class="fb"></div></div>` },
+  fsm: b => `<div class="blk act ${st.done[b.id] ? 'done' : ''}" data-a="${b.id}"><h3>${b.title || 'أكمل آلة الحالات'}</h3><p>${b.q}</p>
+    <div class="fsw"><div><div class="fsd"></div><p class="fsa"></p><div class="cmd fse">${b.events.map((e, i) => `<button data-e="${i}">⚡ ${e}</button>`).join('')}<button class="rst">⟲ ابدأ من «${b.states[0].n}»</button></div><ol class="fslog" aria-label="ما حدث"></ol></div>
+    <div><table class="fst"><thead><tr><th>الحالة الآن</th><th>إذا حدث</th><th>تنتقل إلى</th></tr></thead><tbody>${b.rows.map((r, i) => `<tr><td><span class="fsn" style="background:${b.states[r.s].c}">${b.states[r.s].n}</span></td><td>${b.events[r.e]}</td><td>${r.fixed ? `<span class="fsn" style="background:${b.states[r.ans].c}">${b.states[r.ans].n}</span>` : `<select data-r="${i}" aria-label="الحالة التالية"><option value="">اختر…</option>${b.states.map((s, k) => `<option value="${k}">${s.n}</option>`).join('')}</select>`}</td></tr>`).join('')}</tbody></table>
+    <p class="note">الأحداث غير المذكورة في الجدول لا تغيّر الحالة.</p><div class="cmd"><button class="pri chk">✓ تحقّق من الجدول</button></div></div></div><div class="fb"></div></div>`,
+  bits: b => { const n = b.n + (b.parity ? 1 : 0);
+    return `<div class="blk act ${st.done[b.id] ? 'done' : ''}" data-a="${b.id}"><h3>${b.title || 'شغّل المصابيح الثنائية'}</h3><p>${b.q} <span class="note">اضغط على المصباح ليصبح 1 (مضاء) أو 0 (مطفأ).</span></p>
+    <div class="bw"><div class="bl">${Array.from({ length: n }, (_, i) => { const par = b.parity && i === 0, pv = 2 ** (n - 1 - i - 0);
+      return `<button class="bt" data-i="${i}" aria-pressed="false"><small>${par ? 'التحقق' : 2 ** (b.n - 1 - (i - (b.parity ? 1 : 0)))}</small><span>0</span></button>` }).join('')}</div>
+    <p class="rd">${b.parity ? 'عدد الآحاد: <b class="b1">0</b> · ' : ''}القيمة: <b class="bv">0</b>${b.table ? ' · الحرف: <b class="bc">—</b>' : ''}</p>
+    ${b.table ? `<div class="btab">${Object.entries(b.table).map(([k, v]) => `<span><b>${v}</b>${k}</span>`).join('')}</div>` : ''}
+    <p class="tg"></p></div><div class="fb"></div></div>` },
+  relay: b => `<div class="blk act ${st.done[b.id] ? 'done' : ''}" data-a="${b.id}"><h3>${b.title || 'روبوت يرسل وروبوت يستقبل'}</h3><p>${b.q}</p>
+    <div class="rlw"><div class="rlb"><h4>🤖 المُرسِل (أ): الأمر ← الرقم</h4>${b.acts.map((a, i) => `<div>${a} ← أرسل <select class="ra-s" data-i="${i}" aria-label="رقم ${a}"><option value="">؟</option>${opt(b.codes)}</select></div>`).join('')}</div>
+    <div class="rlb"><h4>🤖 المستقبِل (ب): الرقم ← الأمر</h4>${b.codes.map((c, i) => `<div>إذا وصل ${c} ← <select class="ra-r" data-c="${c}" aria-label="أمر الرقم ${c}"><option value="">لا شيء</option>${opt(b.acts)}</select></div>`).join('')}</div></div>
+    ${b.noise !== undefined ? `<label class="rlk"><input type="checkbox" class="ack"> المُرسِل ينتظر رسالة «وصلت ✓» من (ب)، ويعيد الإرسال إذا لم تصل خلال ثانية</label>` : ''}
+    <div class="cmd"><button class="pri go">📡 أرسل الرسائل: ${b.send.join('، ')}</button></div><div class="rlout"></div><div class="fb"></div></div>`,
+  tree: b => { const qo = `<optgroup label="سؤال">${b.qs.map((q, i) => `<option value="q${i}">${q.s}</option>`).join('')}</optgroup>`, lo = `<optgroup label="قرار">${b.labels.map((l, i) => `<option value="l${i}">${l}</option>`).join('')}</optgroup>`;
+    const node = (path, depth) => `<div class="tn" data-p="${path}"><select data-p="${path}" aria-label="العقدة"><option value="">اختر…</option>${depth < (b.depth || 2) ? qo : ''}${depth ? lo : ''}</select>${depth < (b.depth || 2) ? `<div class="tk"><div><i>نعم</i>${node(path + 'y', depth + 1)}</div><div><i>لا</i>${node(path + 'n', depth + 1)}</div></div>` : ''}</div>`;
+    return `<div class="blk act ${st.done[b.id] ? 'done' : ''}" data-a="${b.id}"><h3>${b.title || 'ابنِ شجرة القرار'}</h3><p>${b.q} <span class="note">في كل مربع اختر سؤالًا (فتتفرّع منه «نعم» و«لا») أو قرارًا نهائيًا.</span></p>
+    <div class="trw"><div class="trt">${node('r', 0)}</div><div><table class="trd"><thead><tr><th>المثال</th>${b.cols.map(c => `<th>${c[1]}</th>`).join('')}<th>الصحيح</th><th>قرار الشجرة</th></tr></thead><tbody></tbody></table><p class="rd">الدقة على بيانات التدريب: <b class="tacc">—</b></p>${b.test ? `<div class="trx"></div>` : ''}</div></div><div class="fb"></div></div>` },
+  knn: b => `<div class="blk act ${st.done[b.id] ? 'done' : ''}" data-a="${b.id}"><h3>${b.title || 'صنّف بأقرب الجيران'}</h3><p>${b.q}</p>
+    <div class="knw"><svg class="kns" viewBox="0 0 340 300" role="img" aria-label="رسم النقاط"></svg>
+    <div><p class="kleg">${b.classes.map(c => `<span><i style="background:${c.c}"></i>${c.n}</span>`).join('')}<span><i class="qq">؟</i>مثال جديد</span></p>
+    <p>عدد الجيران k = <b>${b.k}</b></p>
+    ${b.qs.map((p, i) => `<div class="kq"><button class="kshow" data-i="${i}">👁 جيران ${['أ', 'ب', 'ج', 'د', 'هـ'][i]}</button> المثال ${['أ', 'ب', 'ج', 'د', 'هـ'][i]} هو <select data-i="${i}" aria-label="صنف المثال"><option value="">اختر…</option>${b.classes.map((c, k) => `<option value="${k}">${c.n}</option>`).join('')}</select></div>`).join('')}</div></div><div class="fb"></div></div>`
+});
+Object.assign(B, {
+  pctl(el, b) {
+    const F = el.querySelector('.fb'), pk = el.querySelector('.pk'), S = el.querySelector('.pcs'), G = el.querySelector('.pcg'), N = b.N || 80, tol = b.tol || 2, amp = b.amp || 1, M = b.max || 100, p = b.mode === 'p';
+    let busy = false;
+    const X = d => 500 - d / M * 460, gx = i => 40 + i / N * 470, gy = d => 180 - d / M * 165;
+    const scene = (d, s) => { S.innerHTML = `<rect x="502" y="6" width="14" height="96" fill="#94a3b8"/><line x1="${X(b.target)}" y1="6" x2="${X(b.target)}" y2="102" stroke="#ffc928" stroke-width="5" stroke-dasharray="6 5"/><text x="${X(b.target)}" y="20" text-anchor="middle" font-size="13" font-weight="800" fill="#b45309">${b.target} سم</text>
+      <rect x="0" y="84" width="502" height="6" fill="#cbd5e1"/><g transform="translate(${X(d)},60)"><rect x="-64" y="-20" width="60" height="38" rx="8" fill="var(--c)"/><circle cx="-50" cy="20" r="7" fill="#111"/><circle cx="-18" cy="20" r="7" fill="#111"/><rect x="-6" y="-12" width="8" height="8" rx="2" fill="#e2e8f0"/><rect x="-6" y="2" width="8" height="8" rx="2" fill="#e2e8f0"/>${s ? `<path d="${s > 0 ? 'M6 -2l10 6-10 6z' : 'M-74 -2l-10 6 10 6z'}" fill="#16a34a"/>` : ''}</g>`;
+      el.querySelector('.pv').textContent = Math.round(d * 10) / 10; el.querySelector('.ps').textContent = Math.round(s) };
+    const grid = () => { let h = `<rect x="40" y="${gy(b.target + tol)}" width="470" height="${gy(b.target - tol) - gy(b.target + tol)}" fill="#ffc928" opacity=".35"/><line x1="40" x2="510" y1="${gy(b.target)}" y2="${gy(b.target)}" stroke="#b45309" stroke-dasharray="6 5"/><line x1="40" y1="180" x2="510" y2="180" stroke="currentColor"/><line x1="40" y1="10" x2="40" y2="180" stroke="currentColor"/>`;
+      for (let d = 0; d <= M; d += 20) h += `<text x="34" y="${gy(d) + 4}" text-anchor="end" font-size="11" fill="currentColor">${d}</text>`;
+      for (let t = 0; t <= N / 10; t += 2) h += `<text x="${gx(t * 10)}" y="196" text-anchor="middle" font-size="11" fill="currentColor">${t}ث</text>`; return h };
+    const sim = k => { let d = b.start, v = 0; const h = [d, d, d], out = []; for (let i = 0; i < N; i++) { const r = h[h.length - 3]; let s = p ? (r - b.target) * k : (r > b.target ? k : (b.stop ? 0 : -k)); s = Math.max(-100, Math.min(100, s)); v += (s * .4 - v) * .25; d -= v * .1; h.push(d); out.push([d, s]); if (d < 2) { out.crash = 1; break } } return out };
+    const judge = o => { if (o.crash) return [0, 'اصطدم الروبوت بالجدار! السرعة كبيرة جدًا.']; const ds = o.map(x => x[0]), mn = Math.min(...ds), fin = ds[ds.length - 1];
+      let cr = 0; for (let i = 1; i < ds.length; i++) if ((ds[i - 1] - b.target) * (ds[i] - b.target) < 0) cr++;
+      if (mn < b.target - tol) return [0, cr >= 3 ? `الروبوت يتأرجح: عبر الهدف ${cr} مرات ذهابًا وإيابًا، ووصل إلى ${Math.round(mn)} سم.` : `تجاوز الهدف ووصل إلى ${Math.round(mn)} سم.`];
+      if (Math.abs(fin - b.target) > tol) return [0, `بطيء جدًا: بعد ${N / 10} ثوانٍ ما زال على بعد ${Math.round(fin)} سم.`];
+      return [1, `وصل واستقر عند ${Math.round(fin)} سم تقريبًا.`] };
+    scene(b.start, 0); G.innerHTML = grid();
+    if (st.done[b.id] && b.ans !== undefined) { pk.value = String(b.ans); const o = sim(b.ans); G.innerHTML = grid() + `<polyline points="${o.map((x, i) => gx(i + 1) + ',' + gy(x[0])).join(' ')}" fill="none" stroke="var(--c)" stroke-width="3"/>`; fb(F, true, b.w || '') }
+    el.querySelector('.go').onclick = () => { if (busy) return; if (!pk.value) { F.textContent = p ? 'اختر المعامل أولًا.' : 'اختر السرعة أولًا.'; return }
+      const k = +pk.value, o = sim(k), [ok, msg] = judge(o); let i = 0; busy = true; F.textContent = '';
+      const step = () => { i = Math.min(o.length, i + 2); scene(o[i - 1][0], o[i - 1][1]); G.innerHTML = grid() + `<polyline points="${o.slice(0, i).map((x, j) => gx(j + 1) + ',' + gy(x[0])).join(' ')}" fill="none" stroke="var(--c)" stroke-width="3"/>`;
+        if (i < o.length) return setTimeout(step, 30); busy = false;
+        el.querySelector('.pclog').insertAdjacentHTML('beforeend', `<li>${p ? 'المعامل' : 'السرعة'} ${k}: ${msg}</li>`);
+        if (ok) { el.classList.add('done'); fb(F, true, msg + ' ' + (b.w || '')); star(b.id) } else fb(F, false, msg + ' جرّب رقمًا آخر.') };
+      step() };
+  },
+  fsm(el, b) {
+    const F = el.querySelector('.fb'), sels = el.querySelectorAll('select[data-r]'); let cur = 0;
+    const next = (s, e) => { const i = b.rows.findIndex(r => r.s === s && r.e === e); if (i < 0) return s; const r = b.rows[i]; if (r.fixed) return r.ans; const v = el.querySelector(`select[data-r="${i}"]`).value; return v === '' ? null : +v };
+    const draw = () => { el.querySelector('.fsd').innerHTML = b.states.map((s, i) => `<span class="fsn ${i === cur ? 'on' : ''}" style="background:${s.c}">${s.n}</span>`).join('<i>·</i>'); el.querySelector('.fsa').innerHTML = `<b>الحالة الآن: ${b.states[cur].n}</b> ← ${b.states[cur].a}` };
+    draw();
+    el.querySelector('.fse').onclick = e => { const x = e.target.closest('[data-e]'); if (!x) return; const ev = +x.dataset.e, n = next(cur, ev), log = el.querySelector('.fslog');
+      if (n === null) { log.insertAdjacentHTML('beforeend', `<li>${b.events[ev]}: لم تختر الحالة التالية في الجدول بعد.</li>`); return }
+      log.insertAdjacentHTML('beforeend', `<li>${b.states[cur].n} + ${b.events[ev]} ← ${b.states[n].n}</li>`); if (log.children.length > 6) log.firstElementChild.remove(); cur = n; draw() };
+    el.querySelector('.rst').onclick = () => { cur = 0; el.querySelector('.fslog').innerHTML = ''; draw() };
+    const chk = () => { let all = true; sels.forEach(s => { const r = b.rows[+s.dataset.r]; s.classList.remove('ok', 'no'); if (s.value === String(r.ans)) s.classList.add('ok'); else { all = false; if (s.value) s.classList.add('no') } }); return all };
+    if (st.done[b.id]) { sels.forEach(s => s.value = String(b.rows[+s.dataset.r].ans)); chk(); fb(F, true, b.w || '') }
+    sels.forEach(s => s.onchange = () => { s.classList.remove('ok', 'no'); F.textContent = '' });
+    el.querySelector('.chk').onclick = () => { if (chk()) { el.classList.add('done'); fb(F, true, b.w || 'آلة الحالات تعمل كما يجب!'); star(b.id) } else fb(F, false, b.hint || 'بعض الانتقالات تحتاج مراجعة. جرّب الأحداث بالأزرار وراقب الحالة.') };
+  },
+  bits(el, b) {
+    const F = el.querySelector('.fb'), bt = [...el.querySelectorAll('.bt')], n0 = b.parity ? 1 : 0; let t = st.done[b.id] ? b.targets.length : 0, on = bt.map(() => 0);
+    const val = () => on.slice(n0).reduce((a, x) => a * 2 + x, 0), ones = () => on.reduce((a, x) => a + x, 0);
+    const draw = () => { bt.forEach((x, i) => { x.classList.toggle('on', !!on[i]); x.setAttribute('aria-pressed', !!on[i]); x.querySelector('span').textContent = on[i] }); const v = val();
+      el.querySelector('.bv').textContent = v; if (b.table) el.querySelector('.bc').textContent = b.table[v] || '—'; if (b.parity) el.querySelector('.b1').textContent = ones() + (ones() % 2 ? ' (فردي)' : ' (زوجي)');
+      el.querySelector('.tg').innerHTML = t < b.targets.length ? `المهمة ${t + 1} من ${b.targets.length}: ${b.targets[t].s}` : '<b>أنجزت كل المهام!</b>' };
+    draw(); if (st.done[b.id]) fb(F, true, b.w || '');
+    el.querySelector('.bl').onclick = e => { const x = e.target.closest('.bt'); if (!x) return; const i = +x.dataset.i; on[i] = 1 - on[i]; draw(); F.textContent = '';
+      const g = b.targets[t]; if (!g) return;
+      if (val() === g.v && (!b.parity || ones() % 2 === 0)) { t++; draw(); if (t === b.targets.length) { el.classList.add('done'); fb(F, true, b.w || 'أتقنت النظام الثنائي!'); star(b.id) } else fb(F, true, 'صحيح! انتقل للمهمة التالية.') }
+      else if (val() === g.v && b.parity) F.textContent = 'القيمة صحيحة، لكن عدد الآحاد فردي. اضبط مصباح التحقق.' };
+  },
+  relay(el, b) {
+    const F = el.querySelector('.fb'), out = el.querySelector('.rlout'), ack = el.querySelector('.ack');
+    const run = () => { const send = {}, recv = {}; el.querySelectorAll('.ra-s').forEach(s => send[b.acts[+s.dataset.i]] = s.value); el.querySelectorAll('.ra-r').forEach(s => recv[s.dataset.c] = s.value);
+      let good = 0; out.innerHTML = b.send.map((a, i) => { const c = send[a]; const lost = b.noise === i; let got = c && !lost ? recv[c] || 'لا شيء' : 'لا شيء', note = '';
+        if (!c) note = 'المُرسِل لا يعرف رقم هذا الأمر'; else if (lost && ack && ack.checked) { got = recv[c] || 'لا شيء'; note = 'ضاعت الرسالة، فلم يصل «وصلت ✓»، فأعاد (أ) الإرسال' } else if (lost) note = 'ضاعت الرسالة في الطريق (شخص مرّ بين الروبوتين)!';
+        const ok = got === a; if (ok) good++;
+        return `<div class="${ok ? 'ok' : 'no'}"><span>أ يريد: <b>${a}</b></span><span>📡 ${c || '؟'}</span><span>ب ينفّذ: <b>${got}</b></span><span>${ok ? '✓' : '✗'} ${note}</span></div>` }).join('');
+      return good === b.send.length };
+    if (st.done[b.id] && b.ans) { el.querySelectorAll('.ra-s').forEach(s => s.value = String(b.ans[+s.dataset.i])); el.querySelectorAll('.ra-r').forEach(s => { const i = b.ans.findIndex(x => String(x) === s.dataset.c); s.value = i < 0 ? '' : b.acts[i] }); if (ack) ack.checked = true; run(); fb(F, true, b.w || '') }
+    el.querySelectorAll('select,input').forEach(s => s.onchange = () => { out.innerHTML = ''; F.textContent = '' });
+    el.querySelector('.go').onclick = () => { if (run()) { el.classList.add('done'); fb(F, true, b.w || 'الروبوتان يتفاهمان تمامًا!'); star(b.id) } else fb(F, false, b.hint || 'بعض الرسائل لم تُفهم. هل يستخدم الروبوتان «الاتفاق» نفسه؟') };
+  },
+  tree(el, b) {
+    const F = el.querySelector('.fb'), sel = p => el.querySelector(`select[data-p="${p}"]`);
+    const yes = (q, it) => { const v = it.v[q.k]; return q.lt !== undefined ? v < q.lt : q.t === undefined ? !!v : v > q.t };
+    const pred = (it, p = 'r') => { const s = sel(p); if (!s || !s.value) return null; const k = +s.value.slice(1); if (s.value[0] === 'l') return k; return pred(it, p + (yes(b.qs[k], it) ? 'y' : 'n')) };
+    const vis = () => el.querySelectorAll('.tn').forEach(n => { const s = n.querySelector(':scope>select'), kids = n.querySelector(':scope>.tk'); if (kids) kids.hidden = !(s.value && s.value[0] === 'q') });
+    const rows = (its, tb) => { let g = 0; tb.innerHTML = its.map(it => { const p = pred(it), ok = p === b.labels.indexOf(it.y); if (ok) g++; return `<tr class="${p === null ? '' : ok ? 'ok' : 'no'}"><td>${it.s}</td>${b.cols.map(c => `<td>${it.v[c[0]] === true ? 'نعم' : it.v[c[0]] === false ? 'لا' : it.v[c[0]]}</td>`).join('')}<td>${it.y}</td><td>${p === null ? '…' : b.labels[p]} ${p === null ? '' : ok ? '✓' : '✗'}</td></tr>` }).join(''); return g };
+    const run = () => { vis(); const g = rows(b.items, el.querySelector('.trd tbody')), pc = Math.round(g / b.items.length * 100); el.querySelector('.tacc').textContent = `${g} من ${b.items.length} (${pc}%)`;
+      const ok = pc >= (b.need || 100); const tx = el.querySelector('.trx');
+      if (tx) { if (ok) { tx.innerHTML = `<h4>اختبار على أمثلة جديدة لم ترها الشجرة</h4><table class="trd"><thead><tr><th>المثال</th>${b.cols.map(c => `<th>${c[1]}</th>`).join('')}<th>الصحيح</th><th>قرار الشجرة</th></tr></thead><tbody></tbody></table><p class="rd">الدقة على الأمثلة الجديدة: <b class="xacc"></b></p>`; const g2 = rows(b.test, tx.querySelector('tbody')); tx.querySelector('.xacc').textContent = `${g2} من ${b.test.length} (${Math.round(g2 / b.test.length * 100)}%)` } else tx.innerHTML = '' }
+      return ok };
+    if (st.done[b.id] && b.ans) { Object.entries(b.ans).forEach(([p, v]) => { const s = sel(p); if (s) s.value = v }); run(); fb(F, true, b.w || '') } else run();
+    el.querySelectorAll('.trt select').forEach(s => s.onchange = () => { if (run()) { el.classList.add('done'); fb(F, true, b.w || 'شجرة القرار تصنّف كل الأمثلة!'); star(b.id) } else F.textContent = '' });
+  },
+  knn(el, b) {
+    const F = el.querySelector('.fb'), svg = el.querySelector('.kns'), L = ['أ', 'ب', 'ج', 'د', 'هـ'], sx = x => 40 + x * 2.9, sy = y => 270 - y * 2.55; let show = -1;
+    const near = q => b.pts.map(p => [Math.hypot(p[0] - q[0], p[1] - q[1]), p]).sort((a, c) => a[0] - c[0]).slice(0, b.k);
+    const vote = q => { const c = {}; near(q).forEach(([, p]) => c[p[2]] = (c[p[2]] || 0) + 1); return +Object.entries(c).sort((a, z) => z[1] - a[1])[0][0] };
+    const draw = () => { let h = `<line x1="40" y1="270" x2="335" y2="270" stroke="currentColor"/><line x1="40" y1="10" x2="40" y2="270" stroke="currentColor"/><text x="190" y="294" text-anchor="middle" font-size="13" fill="currentColor">${b.ax[0]}</text><text x="14" y="140" text-anchor="middle" font-size="13" fill="currentColor" transform="rotate(-90 14 140)">${b.ax[1]}</text>`;
+      for (let v = 0; v <= 100; v += 25) h += `<text x="${sx(v)}" y="284" text-anchor="middle" font-size="10" fill="currentColor">${v}</text><text x="34" y="${sy(v) + 4}" text-anchor="end" font-size="10" fill="currentColor">${v}</text>`;
+      if (show >= 0) { const q = b.qs[show], nn = near(q); h += `<circle cx="${sx(q[0])}" cy="${sy(q[1])}" r="${nn[nn.length - 1][0] * 2.7 + 8}" fill="#ffc928" opacity=".18" stroke="#b45309" stroke-dasharray="5 4"/>` + nn.map(([, p]) => `<line x1="${sx(q[0])}" y1="${sy(q[1])}" x2="${sx(p[0])}" y2="${sy(p[1])}" stroke="#b45309" stroke-width="2.5"/>`).join('') }
+      h += b.pts.map(p => `<circle cx="${sx(p[0])}" cy="${sy(p[1])}" r="7" fill="${b.classes[p[2]].c}" stroke="#fff" stroke-width="2"/>`).join('');
+      h += b.qs.map((q, i) => `<g transform="translate(${sx(q[0])},${sy(q[1])})"><rect x="-11" y="-11" width="22" height="22" rx="5" fill="${i === show ? '#ffc928' : '#fff'}" stroke="#0d1b2a" stroke-width="2.5"/><text y="5" text-anchor="middle" font-size="13" font-weight="800" fill="#0d1b2a">${L[i]}</text></g>`).join('');
+      svg.innerHTML = h };
+    const sels = el.querySelectorAll('.kq select');
+    const chk = () => { let all = true; sels.forEach(s => { const i = +s.dataset.i; s.classList.remove('ok', 'no'); if (!s.value) { all = false; return } if (+s.value === vote(b.qs[i])) s.classList.add('ok'); else { s.classList.add('no'); all = false } });
+      if (all) { el.classList.add('done'); fb(F, true, b.w || 'صنّفت كل الأمثلة كما يفعل النموذج!'); star(b.id) } else if ([...sels].every(s => s.value)) fb(F, false, 'بعض الإجابات (ذات الإطار الأحمر) تحتاج مراجعة. اضغط «جيران» وعدّ الألوان.'); else F.textContent = '' };
+    if (st.done[b.id]) sels.forEach(s => s.value = String(vote(b.qs[+s.dataset.i])));
+    sels.forEach(s => s.onchange = chk); if (st.done[b.id]) chk();
+    el.querySelectorAll('.kshow').forEach(x => x.onclick = () => { show = show === +x.dataset.i ? -1 : +x.dataset.i; draw() });
+    draw();
+  }
+});
+
+/* ===== إضافات الصف الخامس - الترم الثاني: maze wave shrink gear prio neuron net brait convoy alloc xing ===== */
+const DX = [0, 1, 0, -1], DY = [-1, 0, 1, 0], RD = { 'أمام': 0, 'يمين': 1, 'خلف': 2, 'يسار': 3 };
+const gridOf = g => { const c = g.map(r => [...r]); let s, e; c.forEach((r, y) => r.forEach((v, x) => { if (v === 'S') s = [x, y]; if (v === 'E') e = [x, y] }));
+  return { c, s, e, W: c[0].length, H: c.length, open: (x, y) => y >= 0 && y < c.length && x >= 0 && x < c[0].length && c[y][x] !== '#' } };
+const cellsSvg = (G, cs, f) => { let h = ''; G.c.forEach((r, y) => r.forEach((v, x) => { h += `<rect x="${x * cs}" y="${y * cs}" width="${cs}" height="${cs}" fill="${v === '#' ? '#334155' : v === 'S' ? '#bbf7d0' : v === 'E' ? '#fde68a' : '#f8fafc'}" stroke="#cbd5e1" ${f ? f(x, y, v) : ''}/>` }));
+  h += `<text x="${(G.s[0] + .5) * cs}" y="${(G.s[1] + .5) * cs + 5}" text-anchor="middle" font-size="12" font-weight="800" fill="#166534" pointer-events="none">بداية</text><text x="${(G.e[0] + .5) * cs}" y="${(G.e[1] + .5) * cs + 5}" text-anchor="middle" font-size="12" font-weight="800" fill="#92400e" pointer-events="none">مخرج</text>`; return h };
+const TN = ['أمام', 'يمين', 'رجوع', 'يسار'], TC = ['#16a34a', '#0b5fd6', '#e11d48', '#7c3aed'];
+const NB = ['أ', 'ب', 'ج', 'د', 'هـ'];
+Object.assign(R, {
+  maze: b => `<div class="blk act ${st.done[b.id] ? 'done' : ''}" data-a="${b.id}"><h3>${b.title || 'حلّ المتاهة بقاعدة ثابتة'}</h3><p>${b.q}</p>
+    <div class="mzw"><div><div class="cmd mzt">${b.mazes.map((m, i) => `<button data-m="${i}" class="${i ? '' : 'on'}">متاهة ${i + 1}</button>`).join('')}</div><svg class="mzs" role="img" aria-label="المتاهة"></svg><p class="rd">الخطوات: <b class="mzn">0</b></p></div>
+    <div><div class="rule"><div><b>كرّر حتى تصل إلى المخرج</b></div>${['أولًا', 'ثانيًا', 'ثالثًا', 'أخيرًا'].map((w, i) => `<div>${w}: إذا كان الطريق مفتوحًا جهة <select class="mo" data-i="${i}" aria-label="الجهة ${w}"><option value="">؟</option>${opt(Object.keys(RD))}</select> فاتّجه إليها وتقدّم خانة</div>`).join('')}</div>
+    <div class="cmd"><button class="pri go">▶ شغّل على كل المتاهات</button></div><ol class="pclog" aria-label="النتائج"></ol></div></div><div class="fb"></div></div>`,
+  wave: b => `<div class="blk act ${st.done[b.id] ? 'done' : ''}" data-a="${b.id}"><h3>${b.title || 'موجة الأرقام: أقصر طريق'}</h3><p>${b.q}</p>
+    <div class="mzw"><div><svg class="mzs" role="img" aria-label="الخريطة"></svg></div>
+    <div><p class="rd">رقم الموجة: <b class="wvn">0</b></p><div class="cmd"><button class="pri nx">🌊 الموجة التالية</button><button class="all">⏩ كل الموجات</button></div>
+    <p class="note">${b.hint2 || 'كل موجة تكتب رقمًا جديدًا في الخانات المجاورة للموجة السابقة. عندما يصل الرقم إلى المخرج، اضغط على الخانات لترسم أقصر طريق: من المخرج نتبع الأرقام وهي تتناقص حتى البداية.'}</p>
+    <p class="rd">خانات الطريق: <b class="wvm">0</b></p><div class="cmd"><button class="chk">✓ تحقّق من الطريق</button><button class="rs">⟲ امسح الطريق</button></div></div></div><div class="fb"></div></div>`,
+  shrink: b => `<div class="blk act ${st.done[b.id] ? 'done' : ''}" data-a="${b.id}"><h3>${b.title || 'اختصر الطريق المحفوظ'}</h3><p>${b.q} <span class="note">اضغط على حركة «رجوع» (حمراء) لها جار من الجهتين، ثم اختر الحركة الواحدة التي تساوي الحركات الثلاث.</span></p>
+    <div class="shw"><p class="rd">طول الطريق: <b class="shl"></b> حركات</p><div class="shs" role="list"></div><div class="sho" hidden><p class="sht"></p><div class="cmd">${TN.map((t, i) => `<button data-v="${i}" style="background:${TC[i]};color:#fff">${t}</button>`).join('')}</div></div>
+    <div class="cmd"><button class="again">⟲ ابدأ من جديد</button></div></div><div class="fb"></div></div>`,
+  gear: b => `<div class="blk act ${st.done[b.id] ? 'done' : ''}" data-a="${b.id}"><h3>${b.title || 'اختر التروس'}</h3><p>${b.q}</p>
+    <div class="mzw"><div><svg class="grs" viewBox="0 0 360 200" role="img" aria-label="الترسان"></svg><p class="note">الترس الأزرق على المحرك (${b.rpm} دورة في الدقيقة)، والبرتقالي على العجلة.</p></div>
+    <div><div class="rule"><div>الترس القائد (المحرك): <select class="ga" aria-label="أسنان القائد">${opt(b.teeth, b.teeth[1])}</select> سنًّا</div><div>الترس المَقود (العجلة): <select class="gb" aria-label="أسنان المقود">${opt(b.teeth, b.teeth[1])}</select> سنًّا</div></div>
+    <p class="rd">العجلة تدور <b class="gs"></b> دورة/دقيقة · قوة الدفع <b class="gt"></b> ضعف${b.need ? ` · المنحدر: <b class="gc"></b>` : ''}</p>
+    <p class="tg"></p><div class="cmd"><button class="pri chk">✓ تحقّق</button></div></div></div><div class="fb"></div></div>`,
+  prio: b => `<div class="blk act ${st.done[b.id] ? 'done' : ''}" data-a="${b.id}"><h3>${b.title || 'رتّب أولويات السلوك'}</h3><p>${b.q} <span class="note">الأعلى له الأولوية: يفحص الروبوت الطبقات من الأعلى وينفّذ أول سلوك يتحقق شرطه.</span></p>
+    <div class="mzw"><ol class="prl" aria-label="الطبقات"></ol><div><div class="cmd"><button class="pri go">▶ اختبر كل المواقف</button></div><table class="fst prt"><thead><tr><th>الموقف</th><th>المطلوب</th><th>ما فعله الروبوت</th></tr></thead><tbody></tbody></table></div></div><div class="fb"></div></div>`,
+  neuron: b => `<div class="blk act ${st.done[b.id] ? 'done' : ''}" data-a="${b.id}"><h3>${b.title || (b.train ? 'درّب الخلية العصبية' : 'اضبط الخلية العصبية')}</h3><p>${b.q}</p>
+    <div class="mzw"><div><svg class="nus" viewBox="0 0 360 230" role="img" aria-label="الخلية العصبية"></svg></div><div>
+    ${b.train ? `<div class="rule"><div>العتبة ثابتة = <b>${b.th}</b> · إذا المجموع ≥ العتبة ← ${b.out[1]}، وإلا ← ${b.out[0]}</div></div><p class="rd nuq"></p>
+      <div class="cmd nua"><button data-k="ok">✓ القرار صحيح: المثال التالي</button><button data-k="up">⬆ زِد وزن كل مدخل قيمته 1</button><button data-k="dn">⬇ أنقص وزن كل مدخل قيمته 1</button></div><p class="rd">أمثلة صحيحة متتالية: <b class="nus2">0</b> من ${b.rows.length} · الجولة <b class="nue">1</b></p>`
+      : `<div class="rule">${b.ins.map((n, i) => `<div>وزن «${n}» = <select class="nw" data-i="${i}" aria-label="وزن ${n}"><option value="">؟</option>${opt(b.ws)}</select></div>`).join('')}<div>العتبة = ${b.ths ? `<select class="nt" aria-label="العتبة"><option value="">؟</option>${opt(b.ths)}</select>` : `<b>${b.th}</b>`}</div><div>إذا المجموع ≥ العتبة ← ${b.out[1]}، وإلا ← ${b.out[0]}</div></div>`}
+    </div></div><table class="fst nut"><thead><tr>${b.ins.map(n => `<th>${n}</th>`).join('')}<th>المجموع</th><th>قرار الخلية</th><th>الصحيح</th></tr></thead><tbody></tbody></table><div class="fb"></div></div>`,
+  net: b => `<div class="blk act ${st.done[b.id] ? 'done' : ''}" data-a="${b.id}"><h3>${b.title || 'ابنِ شبكة من طبقتين'}</h3><p>${b.q}</p>
+    <div class="mzw"><div><svg class="nts" viewBox="0 0 360 220" role="img" aria-label="الشبكة"></svg></div><div><div class="rule">${['الخلية المخفية 1', 'الخلية المخفية 2', 'خلية الإخراج (تأخذ من المخفيتين)'].map((n, i) => `<div>${n}: <select class="ng" data-i="${i}" aria-label="${n}"><option value="">اختر…</option>${b.gates.map((g, k) => `<option value="${k}">${g.n}</option>`).join('')}</select></div>`).join('')}</div>
+    <p class="note">${b.gates.map(g => `${g.n}: الوزنان ${g.w.join(' و ')}، العتبة ${g.t}`).join(' · ')}</p></div></div>
+    <table class="fst ntt"><thead><tr><th>${b.ins[0]}</th><th>${b.ins[1]}</th><th>مخفية 1</th><th>مخفية 2</th><th>الإخراج</th><th>المطلوب</th></tr></thead><tbody></tbody></table><div class="fb"></div></div>`,
+  brait: b => `<div class="blk act ${st.done[b.id] ? 'done' : ''}" data-a="${b.id}"><h3>${b.title || 'مركبة بعينين: وصّل الحسّاسات بالمحركات'}</h3><p>${b.q}</p>
+    <div class="mzw"><div><svg class="brs" viewBox="0 0 360 240" role="img" aria-label="الساحة والمصباح"></svg></div>
+    <div><div class="rule"><div>التوصيل: <select class="bw1" aria-label="التوصيل"><option value="">؟</option><option value="same">كل عين بمحرك جهتها</option><option value="cross">كل عين بمحرك الجهة الأخرى (متقاطع)</option></select></div>
+    <div>الأثر: <select class="bw2" aria-label="الأثر"><option value="">؟</option><option value="ex">ضوء أكثر ← المحرك أسرع</option><option value="in">ضوء أكثر ← المحرك أبطأ</option></select></div></div>
+    <p class="tg"></p><div class="cmd"><button class="pri go">▶ شغّل المركبة</button></div><ol class="pclog"></ol></div></div><div class="fb"></div></div>`,
+  convoy: b => `<div class="blk act ${st.done[b.id] ? 'done' : ''}" data-a="${b.id}"><h3>${b.title || 'قافلة الروبوتات'}</h3><p>${b.q}</p>
+    <div class="mzw"><div><svg class="cvs" viewBox="0 0 520 90" role="img" aria-label="القافلة"></svg><svg class="pcg cvg" viewBox="0 0 520 200" role="img" aria-label="الفجوات مع الزمن"></svg><p class="kleg">${['#0b5fd6', '#16a34a', '#7c3aed'].slice(0, b.n || 3).map((c, i) => `<span><i style="background:${c}"></i>فجوة التابع ${i + 1}</span>`).join('')}</p></div>
+    <div><div class="rule"><div><b>كل تابع يكرّر دائمًا</b></div><div>الخطأ = الفجوة أمامي − ${b.gap}</div><div>السرعة = الخطأ × <select class="pk" aria-label="المعامل"><option value="">؟</option>${opt(b.ks)}</select></div></div>
+    <p class="note">القائد (البرتقالي) يسير ثم يتوقف فجأة عند الثانية ${b.stopAt || 4}. الهدف: لا تصادم، ولا يقترب أي تابع أقل من ${b.gap - (b.tol || 4)} سم، وتستقر كل الفجوات قرب ${b.gap} سم في النهاية.</p>
+    <div class="cmd"><button class="pri go">▶ شغّل القافلة</button></div><ol class="pclog"></ol></div></div><div class="fb"></div></div>`,
+  alloc: b => `<div class="blk act ${st.done[b.id] ? 'done' : ''}" data-a="${b.id}"><h3>${b.title || 'وزّع المهام على الروبوتات'}</h3><p>${b.q}</p>
+    <div class="mzw"><div><svg class="mzs als" viewBox="0 0 ${b.n * 40} ${b.n * 40}" role="img" aria-label="خريطة المهام"></svg><p class="note">المسافة تُعدّ بالخانات أفقيًا ورأسيًا (لا يسير الروبوت قطريًا).</p></div>
+    <div>${b.tasks.map((t, i) => `<div class="kq">المهمة ${i + 1} (${t[2]}) يأخذها الروبوت <select data-i="${i}" aria-label="روبوت المهمة ${i + 1}"><option value="">؟</option>${b.robots.map((r, k) => `<option value="${k}">${NB[k]}</option>`).join('')}</select> <span class="ald"></span></div>`).join('')}
+    <p class="rd">${b.metric === 'max' ? 'زمن إنهاء الفريق (أطول مسافة)' : 'مجموع المسافات'}: <b class="alt">—</b></p></div></div><div class="fb"></div></div>`,
+  xing: b => `<div class="blk act ${st.done[b.id] ? 'done' : ''}" data-a="${b.id}"><h3>${b.title || 'قاعدة التقاطع'}</h3><p>${b.q}</p>
+    <div class="mzw"><div><div class="cmd mzt">${b.scen.map((s, i) => `<button data-m="${i}" class="${i ? '' : 'on'}">${s.n}</button>`).join('')}</div><svg class="xgs" viewBox="0 0 300 300" role="img" aria-label="التقاطع"></svg><p class="rd xgt"></p></div>
+    <div><div class="rule"><div>القاعدة: <select class="xr" aria-label="القاعدة"><option value="">اختر…</option>${b.rules.map(r => `<option value="${r}">${XR[r]}</option>`).join('')}</select></div></div>
+    <div class="cmd"><button class="pri go">▶ جرّب القاعدة في كل المواقف</button></div><ol class="pclog"></ol></div></div><div class="fb"></div></div>`
+});
+const XR = { none: 'بلا قاعدة: كل روبوت يعبر فور وصوله', light: 'إشارة ضوئية: أخضر للشمال والجنوب ثم للشرق والغرب', right: 'الأولوية لمن على اليمين', token: 'بطاقة المرور: الأسبق وصولًا يأخذ البطاقة ويعبر، ثم يسلّمها' };
+const XD = { N: 'الشمال', E: 'الشرق', S: 'الجنوب', W: 'الغرب' }, XRT = { N: 'W', E: 'N', S: 'E', W: 'S' }, XNS = d => d === 'N' || d === 'S';
+const xsim = (sc, rule) => { const rb = sc.r.map((r, i) => ({ ...r, i, st: 'come', in: 0, en: -1 })), frames = []; let res = 'ok';
+  for (let t = 0; t < 40; t++) {
+    rb.forEach(r => { if (r.st === 'come' && t >= r.t) r.st = 'wait' });
+    const inBox = rb.filter(r => r.st === 'in'), waiting = rb.filter(r => r.st === 'wait');
+    const perpIn = r => inBox.some(o => XNS(o.d) !== XNS(r.d));
+    let go = [];
+    if (rule === 'none') go = waiting;
+    else if (rule === 'light') { const ns = Math.floor(t / 4) % 2 === 0; go = waiting.filter(r => XNS(r.d) === ns && !perpIn(r)) }
+    else if (rule === 'right') go = waiting.filter(r => !perpIn(r) && !rb.some(o => o.d === XRT[r.d] && o.st === 'wait'));
+    else if (rule === 'token') { if (!inBox.length && waiting.length) go = [waiting.slice().sort((a, c) => a.t - c.t || 'NESW'.indexOf(a.d) - 'NESW'.indexOf(c.d))[0]] }
+    rb.forEach(r => { if (r.st === 'in') { r.in++; if (r.in >= 2) r.st = 'out' } });
+    go.forEach(r => { r.st = 'in'; r.in = 0; r.en = t });
+    frames.push(rb.map(r => ({ d: r.d, st: r.st, in: r.in, k: r.t - t })));
+    const now = rb.filter(r => r.st === 'in');
+    if (now.some(a => now.some(c => XNS(a.d) !== XNS(c.d)))) { res = 'crash'; break }
+    if (rb.every(r => r.st === 'out')) break;
+    if (rule === 'right' && !now.length && rb.every(r => r.st === 'wait' || r.st === 'out') && rb.some(r => r.st === 'wait') && !rb.filter(r => r.st === 'wait').some(r => !rb.some(o => o.d === XRT[r.d] && o.st === 'wait'))) { res = 'lock'; frames.push(frames[frames.length - 1]); break }
+  }
+  const wait = rb.reduce((a, r) => a + (r.en < 0 ? 0 : r.en - r.t), 0);
+  return { res, frames, wait } };
+Object.assign(B, {
+  maze(el, b) {
+    const F = el.querySelector('.fb'), svg = el.querySelector('.mzs'), sels = [...el.querySelectorAll('.mo')], cs = 40; let cur = 0, busy = false;
+    const sim = (m, ord) => { const G = gridOf(m.g); let [x, y] = G.s, h = m.h ?? 1; const path = [[x, y, h]], seen = new Set();
+      for (let i = 0; i < (b.max || 150); i++) { if (x === G.e[0] && y === G.e[1]) return { path, ok: 1 }; const k = x + ',' + y + ',' + h; if (seen.has(k)) return { path, loop: 1 }; seen.add(k);
+        let mv = 0; for (const o of ord) { const d = (h + RD[o]) % 4; if (G.open(x + DX[d], y + DY[d])) { h = d; x += DX[d]; y += DY[d]; mv = 1; break } } if (!mv) return { path, stuck: 1 }; path.push([x, y, h]) }
+      return { path, ok: x === G.e[0] && y === G.e[1] } };
+    const draw = (i, path) => { const m = b.mazes[i], G = gridOf(m.g); svg.setAttribute('viewBox', `0 0 ${G.W * cs} ${G.H * cs}`); let h = cellsSvg(G, cs);
+      const p = path || [[...G.s, m.h ?? 1]], c = q => `${(q[0] + .5) * cs},${(q[1] + .5) * cs}`;
+      if (p.length > 1) h += `<polyline points="${p.map(c).join(' ')}" fill="none" stroke="#0b5fd6" stroke-width="5" stroke-linejoin="round" opacity=".55"/>`;
+      const q = p[p.length - 1]; h += `<polygon points="0,-14 11,11 -11,11" fill="#ea580c" stroke="#fff" stroke-width="2" transform="translate(${c(q)}) rotate(${q[2] * 90})"/>`; svg.innerHTML = h; el.querySelector('.mzn').textContent = p.length - 1 };
+    const tabs = el.querySelector('.mzt'); tabs.onclick = e => { const x = e.target.closest('[data-m]'); if (!x || busy) return; cur = +x.dataset.m; tabs.querySelectorAll('button').forEach(t => t.classList.toggle('on', t === x)); draw(cur) };
+    draw(0);
+    if (st.done[b.id] && b.ans) { sels.forEach((s, i) => s.value = b.ans[i]); draw(0, sim(b.mazes[0], b.ans).path); fb(F, true, b.w || '') }
+    sels.forEach(s => s.onchange = () => { F.textContent = ''; if (!busy) draw(cur) });
+    el.querySelector('.go').onclick = () => { if (busy) return; const ord = sels.map(s => s.value); if (ord.some(v => !v)) { F.textContent = 'اختر الجهات الأربع أولًا.'; return } if (new Set(ord).size < 4) { F.textContent = 'استخدم كل جهة مرة واحدة فقط.'; return }
+      const rs = b.mazes.map(m => sim(m, ord)), log = el.querySelector('.pclog'); log.innerHTML = rs.map((r, i) => `<li>متاهة ${i + 1}: ${r.ok ? `وصل إلى المخرج في ${r.path.length - 1} خطوة ✓` : r.loop ? 'يدور في حلقة ولا يصل ✗' : 'علق ولم يصل ✗'}</li>`).join('');
+      const p = rs[cur].path; let i = 1; busy = true; F.textContent = '';
+      const step = () => { draw(cur, p.slice(0, i)); if (i++ < p.length) return setTimeout(step, 110); busy = false;
+        if (rs.every(r => r.ok)) { el.classList.add('done'); fb(F, true, b.w || 'القاعدة تحلّ كل المتاهات!'); star(b.id) } else fb(F, false, b.hint || 'القاعدة لا تنجح في كل المتاهات. راجع ترتيب الجهات.') };
+      step() };
+  },
+  wave(el, b) {
+    const F = el.querySelector('.fb'), svg = el.querySelector('.mzs'), G = gridOf(b.g), cs = 40, D = {}, k = (x, y) => x + ',' + y; let w = 0, mark = new Set();
+    D[k(...G.s)] = 0; const qu = [G.s]; while (qu.length) { const [x, y] = qu.shift(); for (let d = 0; d < 4; d++) { const nx = x + DX[d], ny = y + DY[d]; if (G.open(nx, ny) && D[k(nx, ny)] === undefined) { D[k(nx, ny)] = D[k(x, y)] + 1; qu.push([nx, ny]) } } }
+    const DE = D[k(...G.e)];
+    svg.setAttribute('viewBox', `0 0 ${G.W * cs} ${G.H * cs}`);
+    const draw = () => { let h = cellsSvg(G, cs, (x, y, v) => v === '#' ? '' : `data-c="${x},${y}" style="cursor:pointer"`);
+      G.c.forEach((r, y) => r.forEach((v, x) => { const d = D[k(x, y)]; if (v === '#' || d === undefined) return; if (mark.has(k(x, y))) h += `<rect x="${x * cs + 3}" y="${y * cs + 3}" width="${cs - 6}" height="${cs - 6}" rx="8" fill="#0b5fd6" opacity=".8" pointer-events="none"/>`;
+        if (d <= w && v === '.') h += `<text x="${(x + .5) * cs}" y="${(y + .5) * cs + 7}" text-anchor="middle" font-size="19" font-weight="800" fill="${mark.has(k(x, y)) ? '#fff' : d === w ? '#ea580c' : '#334155'}" pointer-events="none">${d}</text>`;
+        if (v === 'E' && w >= DE) h += `<text x="${(x + .5) * cs}" y="${y * cs + 12}" text-anchor="middle" font-size="12" font-weight="800" fill="#ea580c" pointer-events="none">${DE}</text>` }));
+      svg.innerHTML = h; el.querySelector('.wvn').textContent = w; el.querySelector('.wvm').textContent = mark.size };
+    const ok = () => { if (w < DE || mark.size !== DE - 1) return false; const by = {}; for (const c of mark) { const d = D[c]; if (by[d]) return false; by[d] = c.split(',').map(Number) }
+      for (let d = 1; d < DE; d++) { const c = by[d], nx = d === DE - 1 ? G.e : by[d + 1]; if (!c || Math.abs(c[0] - nx[0]) + Math.abs(c[1] - nx[1]) !== 1) return false } return true };
+    if (st.done[b.id]) { w = DE; let c = G.e; for (let d = DE - 1; d > 0; d--) { for (let q = 0; q < 4; q++) { const nx = c[0] + DX[q], ny = c[1] + DY[q]; if (D[k(nx, ny)] === d) { c = [nx, ny]; mark.add(k(nx, ny)); break } } } fb(F, true, b.w || '') }
+    draw();
+    el.querySelector('.nx').onclick = () => { if (w < DE) w++; draw(); if (w === DE) F.textContent = 'وصلت الموجة إلى المخرج! الرقم ' + DE + ' يعني أن أقصر طريق فيه ' + DE + ' خطوات. ارسم الطريق الآن.' };
+    el.querySelector('.all').onclick = () => { w = DE; draw() };
+    svg.onclick = e => { const c = e.target.closest('[data-c]'); if (!c) return; const key = c.dataset.c, [x, y] = key.split(',').map(Number); if (G.c[y][x] !== '.' || D[key] === undefined || D[key] > w) return; mark.has(key) ? mark.delete(key) : mark.add(key); F.textContent = ''; draw() };
+    el.querySelector('.rs').onclick = () => { mark = new Set(); F.textContent = ''; draw() };
+    el.querySelector('.chk').onclick = () => { if (w < DE) { F.textContent = 'أطلق الموجات حتى تصل إلى المخرج أولًا.'; return } if (ok()) { el.classList.add('done'); fb(F, true, b.w || `رسمت أقصر طريق: ${DE} خطوات.`); star(b.id) } else fb(F, false, `الطريق الأقصر فيه ${DE - 1} خانة بين البداية والمخرج، وكل خانة تجاور التي بعدها، والأرقام تتسلسل 1، 2، 3…`) };
+  },
+  shrink(el, b) {
+    const F = el.querySelector('.fb'), box = el.querySelector('.shs'), op = el.querySelector('.sho'); let tk = b.tokens.map(t => TN.indexOf(t)), sel = -1;
+    const done = () => !tk.some((t, i) => t === 2 && i > 0 && i < tk.length - 1);
+    const draw = () => { box.innerHTML = tk.map((t, i) => `<button role="listitem" data-i="${i}" class="${sel >= 0 && Math.abs(i - sel) <= 1 ? 'on' : ''}" style="background:${TC[t]}">${TN[t]}</button>`).join(''); el.querySelector('.shl').textContent = tk.length;
+      op.hidden = sel < 0; if (sel >= 0) el.querySelector('.sht').innerHTML = `«${TN[tk[sel - 1]]} ثم ${TN[tk[sel]]} ثم ${TN[tk[sel + 1]]}» تساوي حركة واحدة هي:` };
+    if (st.done[b.id] && b.ans) { tk = b.ans.map(t => TN.indexOf(t)); fb(F, true, b.w || '') }
+    draw();
+    box.onclick = e => { const x = e.target.closest('[data-i]'); if (!x || el.classList.contains('done') && done()) return; const i = +x.dataset.i;
+      if (tk[i] !== 2) { F.textContent = 'اختر حركة «رجوع» الحمراء: هي علامة الطريق المسدود.'; sel = -1 } else if (i === 0 || i === tk.length - 1) { F.textContent = 'هذه «رجوع» ليس لها جار من الجهتين.'; sel = -1 } else { sel = i; F.textContent = '' } draw() };
+    op.onclick = e => { const x = e.target.closest('[data-v]'); if (!x || sel < 0) return; const r = (tk[sel - 1] + tk[sel] + tk[sel + 1]) % 4;
+      if (+x.dataset.v !== r) { F.innerHTML = `<b class="no">ليس بعد.</b> تخيّل أنك تسير بالحركات الثلاث: إلى أين تتجه في النهاية مقارنة باتجاهك الأول؟`; return }
+      tk.splice(sel - 1, 3, r); sel = -1; draw();
+      if (done()) { el.classList.add('done'); fb(F, true, (b.w || '') + ` صار الطريق ${tk.length} حركات بدل ${b.tokens.length}.`); star(b.id) } else F.innerHTML = '<b class="ok">صحيح!</b> ابحث عن «رجوع» أخرى.' };
+    el.querySelector('.again').onclick = () => { tk = b.tokens.map(t => TN.indexOf(t)); sel = -1; F.textContent = ''; draw() };
+  },
+  gear(el, b) {
+    const F = el.querySelector('.fb'), svg = el.querySelector('.grs'), ga = el.querySelector('.ga'), gb = el.querySelector('.gb'); let t = st.done[b.id] ? b.tasks.length : 0, ang = 0;
+    const gp = (n, r) => { let p = ''; for (let i = 0; i < n * 4; i++) { const a = i / (n * 4) * Math.PI * 2, rr = i % 4 < 2 ? r : r - 7; p += (i ? 'L' : 'M') + (Math.cos(a) * rr).toFixed(1) + ' ' + (Math.sin(a) * rr).toFixed(1) } return p + 'Z' };
+    const R0 = n => 16 + n * 1.6;
+    const val = () => { const a = +ga.value, c = +gb.value; return { a, c, rpm: Math.round(b.rpm * a / c), tq: Math.round(c / a * 100) / 100 } };
+    const info = () => { const v = val(); el.querySelector('.gs').textContent = v.rpm; el.querySelector('.gt').textContent = v.tq; if (b.need) el.querySelector('.gc').innerHTML = v.tq >= b.need ? '<span style="color:var(--ok)">يصعد ✓</span>' : '<span style="color:var(--bad)">لا يصعد ✗</span>';
+      el.querySelector('.tg').innerHTML = t < b.tasks.length ? `المهمة ${t + 1} من ${b.tasks.length}: ${b.tasks[t].s}` : '<b>أنجزت كل المهام!</b>' };
+    const draw = () => { const v = val(), ra = R0(v.a), rb = R0(v.c), x1 = 18 + ra, x2 = x1 + ra + rb - 4;
+      svg.innerHTML = `<g transform="translate(${x1},100) rotate(${ang})"><path d="${gp(v.a, ra)}" fill="#0b5fd6"/><circle r="7" fill="#fff"/><rect x="-2" y="${-ra + 10}" width="4" height="14" fill="#ffc928"/></g><g transform="translate(${x2},100) rotate(${-ang * v.a / v.c + 180 / v.c * 2})"><path d="${gp(v.c, rb)}" fill="#ea580c"/><circle r="7" fill="#fff"/><rect x="-2" y="${-rb + 10}" width="4" height="14" fill="#ffc928"/></g>` };
+    const loop = () => { if (!el.isConnected) return; ang = (ang + 1.2) % 360000; draw(); requestAnimationFrame(loop) };
+    if (st.done[b.id] && b.ans) { ga.value = b.ans[0]; gb.value = b.ans[1] }
+    info(); loop(); if (st.done[b.id]) fb(F, true, b.w || '');
+    [ga, gb].forEach(s => s.onchange = () => { info(); F.textContent = '' });
+    el.querySelector('.chk').onclick = () => { const g = b.tasks[t]; if (!g) return; const v = val();
+      const ok = (g.rpmMin === undefined || v.rpm >= g.rpmMin) && (g.rpmMax === undefined || v.rpm <= g.rpmMax) && (g.tqMin === undefined || v.tq >= g.tqMin) && (g.tqMax === undefined || v.tq <= g.tqMax) && (g.eq === undefined || v.a === v.c);
+      if (ok) { t++; info(); if (t === b.tasks.length) { el.classList.add('done'); fb(F, true, b.w || 'أصبحت خبير تروس!'); star(b.id) } else fb(F, true, g.w || 'صحيح! انتقل للمهمة التالية.') } else fb(F, false, g.h || 'راقب سرعة العجلة وقوة الدفع، ثم جرّب ترسين آخرين.') };
+  },
+  prio(el, b) {
+    const F = el.querySelector('.fb'), ol = el.querySelector('.prl'), tb = el.querySelector('.prt tbody'); let ord = st.done[b.id] && b.ans ? b.ans.slice() : (b.start || b.behs.map((_, i) => i).reverse());
+    const cond = h => h.c.length ? h.c.map(k => b.sens[k]).join(' و ') : 'دائمًا';
+    const draw = () => { ol.innerHTML = ord.map((i, p) => { const h = b.behs[i]; return `<li style="border-color:${h.col || 'var(--line)'}"><span><b>${h.n}</b><br><small>إذا ${cond(h)} ← ${h.a}</small></span><span class="cmd"><button data-u="${p}" aria-label="ارفع ${h.n}" ${p ? '' : 'disabled'}>▲</button><button data-d="${p}" aria-label="أنزل ${h.n}" ${p < ord.length - 1 ? '' : 'disabled'}>▼</button></span></li>` }).join('') };
+    const pick = v => ord.find(i => b.behs[i].c.every(k => v[k]));
+    const run = () => { let g = 0; tb.innerHTML = b.tests.map(x => { const p = pick(x.v), ok = p === x.want; if (ok) g++; return `<tr class="${ok ? 'ok' : 'no'}"><td>${x.s}</td><td>${b.behs[x.want].n}</td><td style="color:${ok ? 'var(--ok)' : 'var(--bad)'};font-weight:800">${p === undefined ? 'لا شيء!' : b.behs[p].n} ${ok ? '✓' : '✗'}</td></tr>` }).join(''); return g === b.tests.length };
+    draw(); if (st.done[b.id]) { run(); fb(F, true, b.w || '') }
+    ol.onclick = e => { const x = e.target.closest('button'); if (!x) return; const p = +(x.dataset.u ?? x.dataset.d), q = x.dataset.u !== undefined ? p - 1 : p + 1; [ord[p], ord[q]] = [ord[q], ord[p]]; tb.innerHTML = ''; F.textContent = ''; draw() };
+    el.querySelector('.go').onclick = () => { if (run()) { el.classList.add('done'); fb(F, true, b.w || 'الطبقات مرتبة بحكمة!'); star(b.id) } else fb(F, false, b.hint || 'في بعض المواقف فاز السلوك الخطأ. أي سلوك يجب أن يغلب الآخرين؟') };
+  },
+  neuron(el, b) {
+    const F = el.querySelector('.fb'), svg = el.querySelector('.nus'), tb = el.querySelector('.nut tbody'), n = b.ins.length; let w = b.train ? b.w0.slice() : null, cur = 0, streak = 0, ep = 1;
+    const ws = () => b.train ? w : [...el.querySelectorAll('.nw')].map(s => s.value === '' ? null : +s.value), th = () => b.train || !b.ths ? b.th : (el.querySelector('.nt').value === '' ? null : +el.querySelector('.nt').value);
+    const sum = (x, W) => x.reduce((a, v, i) => a + v * (W[i] ?? 0), 0);
+    const draw = x => { const W = ws(), T = th(), s = sum(x, W), o = T !== null && s >= T ? 1 : 0, ys = i => 30 + (i + .5) * (170 / n);
+      let h = ''; b.ins.forEach((nm, i) => { const wi = W[i]; h += `<line x1="292" y1="${ys(i)}" x2="160" y2="115" stroke="${wi === null ? '#94a3b8' : wi > 0 ? '#16a34a' : wi < 0 ? '#e11d48' : '#94a3b8'}" stroke-width="${2 + Math.min(4, Math.abs(wi || 0) * 1.5)}"/><rect x="${222 - 16}" y="${(ys(i) + 115) / 2 - 14}" width="40" height="22" rx="6" fill="#fff" stroke="#0d1b2a"/><text x="${226}" y="${(ys(i) + 115) / 2 + 3}" text-anchor="middle" font-size="13" font-weight="800" fill="#0d1b2a">${wi === null ? '؟' : wi}</text>
+        <circle cx="310" cy="${ys(i)}" r="18" fill="${x[i] ? '#ffc928' : '#e2e8f0'}" stroke="#0d1b2a" stroke-width="2"/><text x="310" y="${ys(i) + 6}" text-anchor="middle" font-size="17" font-weight="800" fill="#0d1b2a">${x[i]}</text><text x="310" y="${ys(i) + 32}" text-anchor="middle" font-size="11" font-weight="700" fill="currentColor">${nm.length > 16 ? nm.slice(0, 15) + '…' : nm}</text>` });
+      h += `<circle cx="140" cy="115" r="38" fill="#7c3aed"/><text x="140" y="110" text-anchor="middle" font-size="13" font-weight="800" fill="#fff">Σ = ${s}</text><text x="140" y="130" text-anchor="middle" font-size="12" font-weight="700" fill="#fff">العتبة ${T === null ? '؟' : T}</text><line x1="102" y1="115" x2="70" y2="115" stroke="#0d1b2a" stroke-width="4"/><rect x="6" y="95" width="64" height="40" rx="10" fill="${o ? '#e11d48' : '#16a34a'}"/><text x="38" y="120" text-anchor="middle" font-size="14" font-weight="800" fill="#fff">${T === null ? '؟' : b.out[o]}</text>`;
+      svg.innerHTML = h };
+    const table = () => { const W = ws(), T = th(); let g = 0; tb.innerHTML = b.rows.map((r, i) => { const s = sum(r.x, W), full = W.every(v => v !== null) && T !== null, o = s >= T ? 1 : 0, ok = full && o === r.y; if (ok) g++;
+      return `<tr data-r="${i}" class="${!full ? '' : ok ? 'ok' : 'no'} ${b.train && i === cur ? 'cur' : ''}">${r.x.map(v => `<td>${v}</td>`).join('')}<td>${full ? s : '…'}</td><td>${full ? b.out[o] : '…'}</td><td>${b.out[r.y]} ${full ? ok ? '✓' : '✗' : ''}</td></tr>` }).join(''); return g === b.rows.length };
+    const tq = () => { const r = b.rows[cur], s = sum(r.x, w); el.querySelector('.nuq').innerHTML = `المثال ${cur + 1}: (${r.x.join('، ')}) ← المجموع ${s} ← قرار الخلية <b>${b.out[s >= b.th ? 1 : 0]}</b>، والصحيح <b>${b.out[r.y]}</b>`; el.querySelector('.nus2').textContent = streak; el.querySelector('.nue').textContent = ep };
+    if (b.train) {
+      if (st.done[b.id] && b.ans) { w = b.ans.slice(); streak = b.rows.length }
+      table(); draw(b.rows[cur].x); tq(); if (st.done[b.id]) fb(F, true, b.w || '');
+      el.querySelector('.nua').onclick = e => { const x = e.target.closest('[data-k]'); if (!x) return; const r = b.rows[cur], o = sum(r.x, w) >= b.th ? 1 : 0, need = o === r.y ? 'ok' : o < r.y ? 'up' : 'dn';
+        if (x.dataset.k !== need) { fb(F, false, need === 'ok' ? 'قرار الخلية صحيح هنا، فلا نغيّر شيئًا.' : need === 'up' ? 'الخلية قالت «' + b.out[0] + '» والصحيح «' + b.out[1] + '»: نحتاج مجموعًا أكبر.' : 'الخلية قالت «' + b.out[1] + '» والصحيح «' + b.out[0] + '»: نحتاج مجموعًا أصغر.'); return }
+        if (need === 'ok') streak++; else { r.x.forEach((v, i) => w[i] += need === 'up' ? v : -v); streak = 0; F.innerHTML = '<b class="ok">تعلّمت الخلية!</b> تغيّرت الأوزان. تابع.' }
+        if (need === 'ok') F.textContent = ''; cur = (cur + 1) % b.rows.length; if (cur === 0) ep++;
+        table(); draw(b.rows[cur].x); tq();
+        if (streak >= b.rows.length) { el.classList.add('done'); fb(F, true, (b.w || '') + ` الأوزان النهائية: ${w.join('، ')}.`); star(b.id) } };
+    } else {
+      const sels = el.querySelectorAll('select'); let shown = 0;
+      if (st.done[b.id] && b.ans) { el.querySelectorAll('.nw').forEach((s, i) => s.value = b.ans[i]); if (b.ths) el.querySelector('.nt').value = b.ans[n] }
+      const upd = () => { const ok = table(); draw(b.rows[shown].x); return ok };
+      upd(); if (st.done[b.id]) fb(F, true, b.w || '');
+      tb.onclick = e => { const r = e.target.closest('[data-r]'); if (r) { shown = +r.dataset.r; draw(b.rows[shown].x) } };
+      sels.forEach(s => s.onchange = () => { const ok = upd(); if (ok) { el.classList.add('done'); fb(F, true, b.w || 'الخلية تقرّر صحيحًا في كل الحالات!'); star(b.id) } else F.textContent = '' });
+    }
+  },
+  net(el, b) {
+    const F = el.querySelector('.fb'), svg = el.querySelector('.nts'), tb = el.querySelector('.ntt tbody'), sels = [...el.querySelectorAll('.ng')];
+    const fire = (g, x) => g ? (x[0] * g.w[0] + x[1] * g.w[1] >= g.t ? 1 : 0) : null, X = [[0, 0], [0, 1], [1, 0], [1, 1]];
+    const run = () => { const G = sels.map(s => s.value === '' ? null : b.gates[+s.value]); let g = 0;
+      tb.innerHTML = X.map((x, i) => { const h1 = fire(G[0], x), h2 = fire(G[1], x), o = h1 === null || h2 === null || !G[2] ? null : fire(G[2], [h1, h2]), ok = o === b.y[i]; if (ok) g++;
+        return `<tr class="${o === null ? '' : ok ? 'ok' : 'no'}"><td>${x[0]}</td><td>${x[1]}</td><td>${h1 ?? '…'}</td><td>${h2 ?? '…'}</td><td>${o ?? '…'}</td><td>${b.y[i]} ${o === null ? '' : ok ? '✓' : '✗'}</td></tr>` }).join('');
+      const nm = i => G[i] ? G[i].n.split(' ')[0] : '؟', node = (x, y, c, t) => `<circle cx="${x}" cy="${y}" r="26" fill="${c}"/><text x="${x}" y="${y + 5}" text-anchor="middle" font-size="13" font-weight="800" fill="#fff">${t}</text>`;
+      svg.innerHTML = [[300, 60], [300, 160]].map(p => [[180, 60], [180, 160]].map(q => `<line x1="${p[0]}" y1="${p[1]}" x2="${q[0]}" y2="${q[1]}" stroke="#94a3b8" stroke-width="3"/>`).join('')).join('') + `<line x1="180" y1="60" x2="60" y2="110" stroke="#94a3b8" stroke-width="3"/><line x1="180" y1="160" x2="60" y2="110" stroke="#94a3b8" stroke-width="3"/>`
+        + node(300, 60, '#0ea5e9', b.ins[0].slice(0, 8)) + node(300, 160, '#0ea5e9', b.ins[1].slice(0, 8)) + node(180, 60, '#7c3aed', nm(0)) + node(180, 160, '#7c3aed', nm(1)) + node(60, 110, '#ea580c', nm(2))
+        + `<text x="300" y="214" text-anchor="middle" font-size="12" font-weight="700" fill="currentColor">المدخلات</text><text x="180" y="214" text-anchor="middle" font-size="12" font-weight="700" fill="currentColor">الطبقة المخفية</text><text x="60" y="214" text-anchor="middle" font-size="12" font-weight="700" fill="currentColor">الإخراج</text>`;
+      return g === 4 };
+    if (st.done[b.id] && b.ans) sels.forEach((s, i) => s.value = b.ans[i]);
+    run(); if (st.done[b.id]) fb(F, true, b.w || '');
+    sels.forEach(s => s.onchange = () => { if (run()) { el.classList.add('done'); fb(F, true, b.w || 'شبكتك تحلّ ما لا تستطيعه خلية واحدة!'); star(b.id) } else F.textContent = '' });
+  },
+  brait(el, b) {
+    const F = el.querySelector('.fb'), svg = el.querySelector('.brs'), s1 = el.querySelector('.bw1'), s2 = el.querySelector('.bw2'), LX = b.light || [290, 60], P0 = b.start || [150, 170, -0.2]; let t = st.done[b.id] ? b.tasks.length : 0, busy = false;
+    const I = (x, y) => 4000 / ((x - LX[0]) ** 2 + (y - LX[1]) ** 2 + 4000);
+    const sim = (wr, sg) => { let [x, y, a] = P0; const out = [[x, y, a]]; for (let i = 0; i < 260; i++) {
+        const se = s => [x + Math.cos(a) * 14 - Math.sin(a) * 10 * s, y + Math.sin(a) * 14 + Math.cos(a) * 10 * s]; const L = I(...se(-1)), Rr = I(...se(1));
+        const inL = wr === 'same' ? L : Rr, inR = wr === 'same' ? Rr : L, m = v => sg === 'ex' ? .3 + 6 * v : 2.6 - 3 * v, mL = Math.max(0, m(inL)), mR = Math.max(0, m(inR));
+        a += (mL - mR) / 14; const v = (mL + mR) / 2; x += Math.cos(a) * v; y += Math.sin(a) * v;
+        if (x < 12 || x > 348 || y < 12 || y > 228) { x = Math.max(12, Math.min(348, x)); y = Math.max(12, Math.min(228, y)); out.push([x, y, a]); out.wall = 1; break }
+        out.push([x, y, a]); if (Math.hypot(x - LX[0], y - LX[1]) < 20) { out.hit = 1; break } } return out };
+    const dist = q => Math.hypot(q[0] - LX[0], q[1] - LX[1]);
+    const draw = (p) => { const q = p[p.length - 1]; svg.innerHTML = `<rect x="2" y="2" width="356" height="236" rx="14" fill="#0f172a"/><circle cx="${LX[0]}" cy="${LX[1]}" r="90" fill="url(#bg${b.id})"/><defs><radialGradient id="bg${b.id}"><stop offset="0" stop-color="#ffc928" stop-opacity=".75"/><stop offset="1" stop-color="#ffc928" stop-opacity="0"/></radialGradient></defs><circle cx="${LX[0]}" cy="${LX[1]}" r="13" fill="#fef08a" stroke="#ffc928" stroke-width="4"/>
+      ${p.length > 1 ? `<polyline points="${p.map(r => r[0].toFixed(1) + ',' + r[1].toFixed(1)).join(' ')}" fill="none" stroke="#5ee3ff" stroke-width="3" stroke-dasharray="5 4"/>` : ''}
+      <g transform="translate(${q[0]},${q[1]}) rotate(${q[2] * 180 / Math.PI})"><rect x="-16" y="-12" width="30" height="24" rx="6" fill="#ea580c"/><rect x="-12" y="-17" width="14" height="5" rx="2" fill="#111"/><rect x="-12" y="12" width="14" height="5" rx="2" fill="#111"/><circle cx="14" cy="-9" r="5" fill="#ffc928" stroke="#fff"/><circle cx="14" cy="9" r="5" fill="#ffc928" stroke="#fff"/></g>` };
+    const info = () => { el.querySelector('.tg').innerHTML = t < b.tasks.length ? `المهمة ${t + 1} من ${b.tasks.length}: ${b.tasks[t].s}` : '<b>أنجزت كل المهام!</b>' };
+    draw([P0]); info(); if (st.done[b.id]) fb(F, true, b.w || '');
+    [s1, s2].forEach(s => s.onchange = () => { F.textContent = '' });
+    el.querySelector('.go').onclick = () => { if (busy) return; if (!s1.value || !s2.value) { F.textContent = 'اختر التوصيل والأثر أولًا.'; return }
+      const p = sim(s1.value, s2.value), d0 = dist(P0), d1 = dist(p[p.length - 1]), mn = Math.min(...p.map(dist)), g = b.tasks[t] || {};
+      const beh = p.hit || d1 < 40 ? 'seek' : mn >= d0 - 50 && d1 >= d0 - 15 ? 'flee' : mn < d0 - 60 && d1 > mn + 40 ? 'visit' : 'none', nm = { seek: 'اقتربت من الضوء ووصلت إليه', flee: 'هربت بعيدًا عن الضوء', visit: 'اقتربت من الضوء ثم ابتعدت عنه تستكشف', none: 'لم تقترب ولم تبتعد كثيرًا' }[beh];
+      let i = 1; busy = true; F.textContent = '';
+      const step = () => { i = Math.min(p.length, i + 3); draw(p.slice(0, i)); if (i < p.length) return setTimeout(step, 25); busy = false;
+        el.querySelector('.pclog').insertAdjacentHTML('beforeend', `<li>${s1.selectedOptions[0].text} + ${s2.selectedOptions[0].text}: ${nm}</li>`);
+        if (t < b.tasks.length && beh === g.goal) { t++; info(); if (t === b.tasks.length) { el.classList.add('done'); fb(F, true, b.w || 'صمّمت سلوكين مختلفين بتغيير الأسلاك فقط!'); star(b.id) } else fb(F, true, 'صحيح! انتقل للمهمة التالية.') } else if (t < b.tasks.length) fb(F, false, nm + '. جرّب توصيلًا أو أثرًا آخر.') };
+      step() };
+  },
+  convoy(el, b) {
+    const F = el.querySelector('.fb'), pk = el.querySelector('.pk'), S = el.querySelector('.cvs'), G = el.querySelector('.cvg'), n = b.n || 3, N = b.N || 100, gap = b.gap, tol = b.tol || 4, C = ['#0b5fd6', '#16a34a', '#7c3aed'], stopAt = (b.stopAt || 4) * 10; let busy = false;
+    const sim = k => { const x = [0]; for (let i = 1; i <= n; i++) x.push(-i * gap); const v = x.map(() => 0), hist = [], out = []; let crash = 0;
+      for (let t = 0; t < N; t++) { hist.push(x.slice()); const old = hist[Math.max(0, hist.length - 3)];
+        v[0] = t < stopAt ? (b.vL || 16) : 0; x[0] += v[0] * .1;
+        for (let i = 1; i <= n; i++) { let s = (old[i - 1] - old[i] - gap) * k; s = Math.max(-100, Math.min(100, s)); v[i] += (s * .4 - v[i]) * .25; x[i] += v[i] * .1 }
+        const gs = []; for (let i = 1; i <= n; i++) gs.push(x[i - 1] - x[i]); out.push({ x: x.slice(), g: gs }); if (gs.some(q => q < 2)) { crash = 1; break } }
+      out.crash = crash; return out };
+    const judge = o => { if (o.crash) return [0, 'تصادم! أحد التوابع اصطدم بالروبوت الذي أمامه.']; const fin = o[o.length - 1].g, mins = Array.from({ length: n }, (_, i) => Math.min(...o.map(r => r.g[i])));
+      const bad = mins.findIndex(m => m < gap - tol); if (bad >= 0) return [0, `التابع ${bad + 1} اقترب حتى ${Math.round(mins[bad])} سم: تأرجح «الأكورديون» يكبر كلما رجعنا في القافلة.`];
+      const far = fin.findIndex(g => Math.abs(g - gap) > tol); if (far >= 0) return [0, `بطيء: بعد ${N / 10} ثوانٍ ما زالت فجوة التابع ${far + 1} = ${Math.round(fin[far])} سم.`];
+      return [1, `القافلة توقفت بأمان واستقرت الفجوات قرب ${gap} سم.`] };
+    const mx = gap * 2.4, gx = i => 40 + i / N * 470, gy = d => 180 - d / mx * 165;
+    const grid = () => { let h = `<rect x="40" y="${gy(gap + tol)}" width="470" height="${gy(gap - tol) - gy(gap + tol)}" fill="#ffc928" opacity=".35"/><line x1="40" x2="510" y1="${gy(gap)}" y2="${gy(gap)}" stroke="#b45309" stroke-dasharray="6 5"/><line x1="40" y1="180" x2="510" y2="180" stroke="currentColor"/><line x1="40" y1="10" x2="40" y2="180" stroke="currentColor"/><line x1="${gx(stopAt)}" y1="10" x2="${gx(stopAt)}" y2="180" stroke="#e11d48" stroke-dasharray="3 4"/>`;
+      for (let d = 0; d <= mx; d += 10) h += `<text x="34" y="${gy(d) + 4}" text-anchor="end" font-size="11" fill="currentColor">${d}</text>`; for (let t = 0; t <= N / 10; t += 2) h += `<text x="${gx(t * 10)}" y="196" text-anchor="middle" font-size="11" fill="currentColor">${t}ث</text>`; return h };
+    const lines = (o, i) => C.slice(0, n).map((c, j) => `<polyline points="${o.slice(0, i).map((r, q) => gx(q + 1) + ',' + gy(Math.max(0, r.g[j]))).join(' ')}" fill="none" stroke="${c}" stroke-width="3"/>`).join('');
+    const road = xs => { const off = Math.max(...xs) - 440; S.innerHTML = `<rect x="0" y="58" width="520" height="8" fill="#cbd5e1"/>` + xs.map((x, i) => `<g transform="translate(${x - off},40)"><rect x="-26" y="-14" width="26" height="24" rx="5" fill="${i ? C[i - 1] : '#ea580c'}"/><circle cx="-20" cy="12" r="5" fill="#111"/><circle cx="-6" cy="12" r="5" fill="#111"/><text x="-13" y="3" text-anchor="middle" font-size="11" font-weight="800" fill="#fff">${i ? i : 'ق'}</text></g>`).join('') };
+    road([0, ...Array.from({ length: n }, (_, i) => -(i + 1) * gap)].map(x => x * 2.2)); G.innerHTML = grid();
+    if (st.done[b.id] && b.ans !== undefined) { pk.value = String(b.ans); const o = sim(b.ans); G.innerHTML = grid() + lines(o, o.length); road(o[o.length - 1].x.map(x => x * 2.2)); fb(F, true, b.w || '') }
+    el.querySelector('.go').onclick = () => { if (busy) return; if (!pk.value) { F.textContent = 'اختر المعامل أولًا.'; return } const k = +pk.value, o = sim(k), [ok, msg] = judge(o); let i = 0; busy = true; F.textContent = '';
+      const step = () => { i = Math.min(o.length, i + 2); road(o[i - 1].x.map(x => x * 2.2)); G.innerHTML = grid() + lines(o, i); if (i < o.length) return setTimeout(step, 30); busy = false;
+        el.querySelector('.pclog').insertAdjacentHTML('beforeend', `<li>المعامل ${k}: ${msg}</li>`);
+        if (ok) { el.classList.add('done'); fb(F, true, msg + ' ' + (b.w || '')); star(b.id) } else fb(F, false, msg + ' جرّب معاملًا آخر.') };
+      step() };
+  },
+  alloc(el, b) {
+    const F = el.querySelector('.fb'), svg = el.querySelector('.als'), sels = [...el.querySelectorAll('select')], cs = 40, C = ['#0b5fd6', '#ea580c', '#16a34a', '#7c3aed', '#e11d48'];
+    const md = (r, t) => Math.abs(r[0] - t[0]) + Math.abs(r[1] - t[1]), agg = ds => b.metric === 'max' ? Math.max(...ds) : ds.reduce((a, c) => a + c, 0);
+    const perms = a => a.length < 2 ? [a] : a.flatMap((x, i) => perms([...a.slice(0, i), ...a.slice(i + 1)]).map(p => [x, ...p]));
+    const best = Math.min(...perms(b.robots.map((_, i) => i)).map(p => agg(b.tasks.map((t, i) => md(b.robots[p[i]], t)))));
+    const draw = () => { let h = ''; for (let y = 0; y < b.n; y++) for (let x = 0; x < b.n; x++) h += `<rect x="${x * cs}" y="${y * cs}" width="${cs}" height="${cs}" fill="#f8fafc" stroke="#cbd5e1"/>`;
+      sels.forEach((s, i) => { if (s.value === '') return; const r = b.robots[+s.value], t = b.tasks[i], c = C[+s.value]; h += `<polyline points="${(r[0] + .5) * cs},${(r[1] + .5) * cs} ${(t[0] + .5) * cs},${(r[1] + .5) * cs} ${(t[0] + .5) * cs},${(t[1] + .5) * cs}" fill="none" stroke="${c}" stroke-width="5" stroke-dasharray="8 5" opacity=".8"/>` });
+      b.tasks.forEach((t, i) => h += `<rect x="${t[0] * cs + 6}" y="${t[1] * cs + 6}" width="${cs - 12}" height="${cs - 12}" rx="5" fill="#ffc928" stroke="#b45309" stroke-width="2"/><text x="${(t[0] + .5) * cs}" y="${(t[1] + .5) * cs + 6}" text-anchor="middle" font-size="16" font-weight="800" fill="#0d1b2a">${i + 1}</text>`);
+      b.robots.forEach((r, i) => h += `<circle cx="${(r[0] + .5) * cs}" cy="${(r[1] + .5) * cs}" r="15" fill="${C[i]}" stroke="#fff" stroke-width="3"/><text x="${(r[0] + .5) * cs}" y="${(r[1] + .5) * cs + 6}" text-anchor="middle" font-size="15" font-weight="800" fill="#fff">${NB[i]}</text>`);
+      svg.innerHTML = h };
+    const chk = () => { draw(); let all = true; const ds = sels.map((s, i) => { const sp = s.closest('.kq').querySelector('.ald'); if (s.value === '') { all = false; sp.textContent = ''; return 0 } const d = md(b.robots[+s.value], b.tasks[i]); sp.textContent = `← ${d} خانات`; return d });
+      if (!all) { el.querySelector('.alt').textContent = '—'; F.textContent = ''; return } const v = agg(ds); el.querySelector('.alt').textContent = v + ' خانة';
+      if (new Set(sels.map(s => s.value)).size < sels.length) { fb(F, false, 'كل روبوت يأخذ مهمة واحدة فقط، فلا تكرّر الروبوت.'); return }
+      if (v === best) { el.classList.add('done'); fb(F, true, (b.w || '') + ` ${v} هو أفضل ما يمكن.`); star(b.id) } else fb(F, false, `${v} خانة. يوجد توزيع أفضل! جرّب تبديل روبوتين.`) };
+    if (st.done[b.id] && b.ans) sels.forEach((s, i) => s.value = String(b.ans[i]));
+    sels.forEach(s => s.onchange = chk); if (st.done[b.id]) chk(); else draw();
+  },
+  xing(el, b) {
+    const F = el.querySelector('.fb'), svg = el.querySelector('.xgs'), xr = el.querySelector('.xr'); let cur = 0, busy = false;
+    const C = { N: '#0b5fd6', E: '#ea580c', S: '#16a34a', W: '#7c3aed' };
+    const pos = (d, st2, inn, k) => { const lane = 14, u = st2 === 'come' ? 66 + Math.min(3, k) * 26 : st2 === 'wait' ? 66 : st2 === 'in' ? (inn ? -20 : 22) : -110;
+      return { N: [150 - lane, 150 - u], S: [150 + lane, 150 + u], E: [150 + u, 150 - lane], W: [150 - u, 150 + lane] }[d] };
+    const draw = (fr, t, light) => { let h = `<rect width="300" height="300" fill="#bbf7d0"/><rect x="110" y="0" width="80" height="300" fill="#475569"/><rect x="0" y="110" width="300" height="80" fill="#475569"/><rect x="110" y="110" width="80" height="80" fill="#64748b"/>
+      <path d="M150 0v104M150 196v104M0 150h104M196 150h104" stroke="#fff" stroke-width="2" stroke-dasharray="8 8"/>`;
+      if (light !== undefined) h += `<circle cx="96" cy="96" r="9" fill="${light ? '#16a34a' : '#e11d48'}"/><circle cx="204" cy="204" r="9" fill="${light ? '#16a34a' : '#e11d48'}"/><circle cx="204" cy="96" r="9" fill="${light ? '#e11d48' : '#16a34a'}"/><circle cx="96" cy="204" r="9" fill="${light ? '#e11d48' : '#16a34a'}"/>`;
+      ['N', 'E', 'S', 'W'].forEach(d => h += `<text x="${{ N: 150, S: 150, E: 280, W: 20 }[d]}" y="${{ N: 18, S: 294, E: 100, W: 100 }[d]}" text-anchor="middle" font-size="13" font-weight="800" fill="#14532d">${XD[d]}</text>`);
+      (fr || b.scen[cur].r.map(r => ({ d: r.d, st: 'come', in: 0, k: r.t }))).forEach(r => { if (r.st === 'out') return; const [x, y] = pos(r.d, r.st, r.in, r.k), rot = { N: 180, S: 0, E: 270, W: 90 }[r.d];
+        h += `<g style="transition:transform .35s" transform="translate(${x},${y}) rotate(${rot})"><rect x="-11" y="-14" width="22" height="28" rx="6" fill="${C[r.d]}" stroke="#fff" stroke-width="2"/><rect x="-7" y="-14" width="14" height="6" rx="2" fill="#e2e8f0"/></g>` });
+      svg.innerHTML = h; el.querySelector('.xgt').textContent = t === undefined ? b.scen[cur].s : `الزمن: ${t} · ${b.scen[cur].s}` };
+    const tabs = el.querySelector('.mzt'); tabs.onclick = e => { const x = e.target.closest('[data-m]'); if (!x || busy) return; cur = +x.dataset.m; tabs.querySelectorAll('button').forEach(q => q.classList.toggle('on', q === x)); draw() };
+    draw(); if (st.done[b.id] && b.ans) { xr.value = b.ans; fb(F, true, b.w || '') }
+    xr.onchange = () => { F.textContent = '' };
+    el.querySelector('.go').onclick = () => { if (busy) return; const rule = xr.value; if (!rule) { F.textContent = 'اختر قاعدة أولًا.'; return }
+      const rs = b.scen.map(s => xsim(s, rule)), NM = { ok: 'عبروا كلهم بأمان', crash: 'تصادم! ✗', lock: 'توقف تام: كل روبوت ينتظر الذي على يمينه ✗' };
+      el.querySelector('.pclog').innerHTML = rs.map((r, i) => `<li>${b.scen[i].n}: ${NM[r.res]}${r.res === 'ok' ? ` · مجموع الانتظار ${r.wait}` : ''}</li>`).join('');
+      const fr = rs[cur].frames; let i = 0; busy = true; F.textContent = '';
+      const step = () => { draw(fr[i], i, rule === 'light' ? Math.floor(i / 4) % 2 === 0 : undefined); if (++i < fr.length) return setTimeout(step, 420); busy = false;
+        const safe = rs.every(r => r.res === 'ok'), tot = rs.reduce((a, r) => a + r.wait, 0);
+        let bestT = Infinity; if (b.best) b.rules.forEach(q => { const z = b.scen.map(s => xsim(s, q)); if (z.every(r => r.res === 'ok')) bestT = Math.min(bestT, z.reduce((a, r) => a + r.wait, 0)) });
+        if (safe && (!b.best || tot <= bestT)) { el.classList.add('done'); fb(F, true, (b.w || '') + ` مجموع الانتظار في كل المواقف: ${tot}.`); star(b.id) }
+        else if (safe) fb(F, false, `القاعدة آمنة، لكن مجموع الانتظار ${tot}. توجد قاعدة آمنة أسرع.`); else fb(F, false, b.hint || 'القاعدة فشلت في موقف واحد على الأقل. شاهد ما حدث وجرّب قاعدة أخرى.') };
+      step() };
+  }
+});
+
+
+
+/* ===== إضافات الصف السادس - الترم الأول: odo drift scan filt fuse thr conv blob bandit qgrid evo ===== */
+const rng6 = s => () => (s = (s * 9301 + 49297) % 233280) / 233280;
+const DIR8 = { 0: [0, -1], 45: [1, -1], 90: [1, 0], 135: [1, 1], 180: [0, 1], 225: [-1, 1], 270: [-1, 0], 315: [-1, -1] };
+const ANGN = { 0: 'أمام ↑', 45: 'أمام يمين ↗', 90: 'يمين →', 135: 'خلف يمين ↘', 180: 'خلف ↓', 225: 'خلف يسار ↙', 270: 'يسار ←', 315: 'أمام يسار ↖' };
+const FTN = { none: 'بلا مرشّح (القراءة كما هي)', avg: 'المتوسط لآخر القراءات', med: 'الوسيط لآخر القراءات' };
+const FZ = { a0: 'صدّق الحسّاس الأول فقط', all: 'عائق فقط إذا قالت كل الحسّاسات «عائق»', any: 'عائق إذا قال أي حسّاس «عائق»', maj: 'الأغلبية: عائق إذا قالها أكثر من نصف الحسّاسات' };
+const KR = { id: { n: 'بلا تغيير', k: [0, 0, 0, 0, 1, 0, 0, 0, 0], d: 1 }, blur: { n: 'التنعيم (متوسط الجيران)', k: [1, 1, 1, 1, 1, 1, 1, 1, 1], d: 9 },
+  ev: { n: 'كاشف الحواف العمودية', k: [-1, 0, 1, -1, 0, 1, -1, 0, 1], d: 3, abs: 1 }, eh: { n: 'كاشف الحواف الأفقية', k: [-1, -1, -1, 0, 0, 0, 1, 1, 1], d: 3, abs: 1 },
+  sharp: { n: 'التوضيح (زيادة الحدّة)', k: [0, -1, 0, -1, 5, -1, 0, -1, 0], d: 1 } };
+const BLC = ['استدر يسارًا', 'تقدّم للأمام', 'استدر يمينًا', 'توقّف: الكرة قريبة', 'ابحث: استدر في مكانك'];
+const gray = v => `hsl(215,15%,${Math.round(Math.max(0, Math.min(9, v)) * 10.5 + 4)}%)`;
+const imgOf = rows => rows.map(r => [...r].map(Number));
+const blobs = (B) => { const H = B.length, W = B[0].length, lab = B.map(r => r.map(() => 0)); let n = 0;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (B[y][x] && !lab[y][x]) { n++; const q = [[x, y]]; lab[y][x] = n;
+    while (q.length) { const [a, c] = q.pop(); [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(([dx, dy]) => { const u = a + dx, v = c + dy; if (u >= 0 && v >= 0 && u < W && v < H && B[v][u] && !lab[v][u]) { lab[v][u] = n; q.push([u, v]) } }) } }
+  return { n, lab } };
+const convImg = (I, K) => { const H = I.length, W = I[0].length, g = (x, y) => I[Math.max(0, Math.min(H - 1, y))][Math.max(0, Math.min(W - 1, x))];
+  return I.map((r, y) => r.map((_, x) => { let s = 0; for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) s += g(x + i, y + j) * K.k[(j + 1) * 3 + i + 1]; return s })) };
+const convShow = (s, K) => { let v = K.abs ? Math.abs(s) / K.d : s / K.d; return Math.max(0, Math.min(9, Math.round(v))) };
+const blobCmd = (rows, b) => { const I = imgOf(rows); let n = 0, sx = 0; I.forEach(r => r.forEach((v, x) => { if (v) { n++; sx += x } }));
+  if (!n) return { c: 4, n, cx: null }; const cx = sx / n; if (n >= b.stop) return { c: 3, n, cx }; return { c: cx < b.mid[0] ? 0 : cx > b.mid[1] ? 2 : 1, n, cx } };
+const evoPts = (s, k) => Math.round(s * Math.max(0, 1 - Math.abs(k - s / 50) / 1.6));
+Object.assign(R, {
+  odo: b => `<div class="blk act ${st.done[b.id] ? 'done' : ''}" data-a="${b.id}"><h3>${b.title || 'احسب الزمن من السرعة'}</h3><p>${b.q}</p>
+    <svg class="ods" viewBox="0 0 520 120" role="img" aria-label="المسطرة والروبوت"></svg>
+    <div class="mzw"><div><div class="cmd"><button class="pri cal">⏱ جولة معايرة: تقدّم ${b.ct || 2} ثانية بقوة ${b.pw || 50}%</button></div><p class="rd">في جولة المعايرة قطع الروبوت: <b class="odc">؟</b> سم</p>
+    <div class="rule"><div>السرعة = المسافة ÷ الزمن = <input class="odv" type="number" inputmode="decimal" step="0.5" min="0" aria-label="السرعة"> سم في الثانية</div></div><p class="note">الزمن اللازم = المسافة المطلوبة ÷ السرعة.</p></div>
+    <div>${b.targets.map((t, i) => `<div class="kq">الهدف ${t} سم: الزمن = <input class="odt" data-i="${i}" type="number" inputmode="decimal" step="0.1" min="0" aria-label="زمن الهدف ${t} سم"> ثانية <button data-i="${i}" class="odg">▶ جرّب</button> <span class="ald"></span></div>`).join('')}</div></div>
+    <ol class="pclog"></ol><div class="fb"></div></div>`,
+  drift: b => `<div class="blk act ${st.done[b.id] ? 'done' : ''}" data-a="${b.id}"><h3>${b.title || 'المربع الذي لا يُغلق'}</h3><p>${b.q}</p>
+    <div class="mzw"><div><svg class="dfs" viewBox="0 0 320 320" role="img" aria-label="مسار الروبوت"></svg><p class="kleg"><span><i style="background:#94a3b8"></i>المسار الصحيح</span><span><i style="background:#e11d48"></i>مسار الروبوت</span>${b.marks ? '<span><i style="background:#111827;border-radius:3px"></i>علامة سوداء على الأرض</span>' : ''}</p></div>
+    <div><div class="rule"><div>يرسم الروبوت مربعًا ضلعه ${b.S || 100} سم، ويكرّره ${b.laps || 3} مرات.</div>
+    <div>خطأ كل انعطاف: ${b.errs ? `<select class="dfe" aria-label="خطأ الانعطاف">${opt(b.errs.map(e => e + '°'), (b.err ?? b.errs[0]) + '°')}</select>` : `<b>${b.err}°</b>`} زيادة على 90°</div>
+    ${b.marks ? `<div>العلامات في الأركان: ${[1, 2, 3, 4].map(c => `<label class="dfm"><input type="checkbox" data-c="${c - 1}"> الركن ${c}</label>`).join('')}</div>` : ''}</div>
+    ${b.marks ? `<p class="note">عند العلامة يقرأ حسّاس الخط اللون الأسود، فيصحّح الروبوت مكانه واتجاهه. الهدف: أكبر خطأ أقل من ${b.tol} سم، بأقل عدد من العلامات (${b.max}).</p>` : ''}
+    <div class="cmd"><button class="pri go">▶ شغّل الروبوت</button></div><ol class="pclog"></ol></div></div><div class="fb"></div></div>`,
+  scan: b => `<div class="blk act ${st.done[b.id] ? 'done' : ''}" data-a="${b.id}"><h3>${b.title || 'ارسم الخريطة من القراءات'}</h3><p>${b.q} <span class="note">اضغط على قراءة لترى اتجاهها، ثم اضغط على الخانة التي فيها العائق.</span></p>
+    <div class="mzw"><div><svg class="mzs scs" viewBox="0 0 ${b.n * 36} ${b.n * 36}" role="img" aria-label="شبكة الخريطة"></svg><p class="note">كل خانة = ${b.cell || 20} سم. الروبوت في الوسط ووجهه إلى الأعلى.</p></div>
+    <div><table class="fst sct"><thead><tr><th>الاتجاه</th><th>الزاوية</th><th>المسافة</th></tr></thead><tbody>${b.rd.map((r, i) => `<tr data-i="${i}"><td>${ANGN[r[0]]}</td><td>${r[0]}°</td><td>${r[1] ? r[1] * (b.cell || 20) + ' سم' : 'لا شيء'}</td></tr>`).join('')}</tbody></table>
+    <p class="rd">علامات الخريطة: <b class="scn">0</b></p><div class="cmd"><button class="pri chk">✓ تحقّق من الخريطة</button><button class="rs">⟲ امسح</button></div></div></div><div class="fb"></div></div>`,
+  filt: b => `<div class="blk act ${st.done[b.id] ? 'done' : ''}" data-a="${b.id}"><h3>${b.title || 'نظّف القراءات بالمرشّح'}</h3><p>${b.q}</p>
+    <svg class="pcg flg" viewBox="0 0 520 220" role="img" aria-label="رسم القراءات"></svg><p class="kleg"><span><i style="background:#94a3b8"></i>القراءة الخام</span><span><i style="background:var(--c)"></i>بعد المرشّح</span><span><i style="background:#e11d48"></i>العتبة ${b.thr} ${b.unit || 'سم'}</span><span><i style="background:#16a34a"></i>العائق الحقيقي يبدأ هنا</span></p>
+    <div class="mzw"><div class="rule"><div>المرشّح: <select class="ft" aria-label="المرشّح">${(b.types || ['none', 'avg', 'med']).map(t => `<option value="${t}">${FTN[t]}</option>`).join('')}</select></div>
+    <div>عدد القراءات: <select class="fk" aria-label="عدد القراءات">${opt(b.ks || [3, 5])}</select> (آخر القراءات مع القراءة الحالية)</div>
+    <div><b>إذا</b> القيمة بعد المرشّح ${b.dir === 'gt' ? 'أكبر' : 'أقل'} من ${b.thr} <b>فإن</b> ${b.act || 'توقّف'}</div></div>
+    <div><p class="note">الهدف: لا يتوقف الروبوت قبل العائق الحقيقي (توقّف وهمي)، ولا يتأخر أكثر من ${b.late} قراءة بعده.</p><div class="cmd"><button class="pri go">▶ شغّل على القراءات</button></div><ol class="pclog"></ol></div></div><div class="fb"></div></div>`,
+  fuse: b => `<div class="blk act ${st.done[b.id] ? 'done' : ''}" data-a="${b.id}"><h3>${b.title || 'ادمج آراء الحسّاسات'}</h3><p>${b.q}</p>
+    <div class="rule fzr"><div>قاعدة القرار: <select class="fz" aria-label="قاعدة القرار"><option value="">اختر…</option>${b.rules.map(r => `<option value="${r}">${FZ[r]}</option>`).join('')}</select></div></div>
+    <div class="trt"><table class="fst fzt"><thead><tr><th>الموقف</th>${b.sens.map(s => `<th>${s}</th>`).join('')}<th>الحقيقة</th><th>قرار الروبوت</th></tr></thead><tbody>${b.scen.map(s => `<tr><td>${s.n}</td>${s.r.map(v => `<td>${v ? '🟥 عائق' : '⬜ لا شيء'}</td>`).join('')}<td>${s.t ? 'عائق' : 'لا شيء'}</td><td class="fzd">—</td></tr>`).join('')}</tbody></table></div>
+    <div class="cmd"><button class="pri go">▶ طبّق القاعدة</button></div><div class="fb"></div></div>`,
+  thr: b => `<div class="blk act ${st.done[b.id] ? 'done' : ''}" data-a="${b.id}"><h3>${b.title || 'اختر العتبة لتفصل الجسم عن الخلفية'}</h3><p>${b.q}</p>
+    <div class="imw"><figure><svg class="ims th0" viewBox="0 0 ${imgOf(b.img)[0].length * 30} ${b.img.length * 30}" role="img" aria-label="الصورة الرمادية"></svg><figcaption>الصورة كما تراها الكاميرا (الرقم = شدة الإضاءة 0 إلى 9)</figcaption></figure>
+    <figure><svg class="ims th1" viewBox="0 0 ${imgOf(b.img)[0].length * 30} ${b.img.length * 30}" role="img" aria-label="الصورة بعد العتبة"></svg><figcaption>بعد العتبة: الأبيض = جسم</figcaption></figure></div>
+    <div class="rule thr2"><div><b>إذا</b> البكسل ≥ <select class="tt" aria-label="العتبة">${opt([1, 2, 3, 4, 5, 6, 7, 8, 9], b.start || 1)}</select> <b>فإن</b> أبيض (جسم) <b>وإلا</b> أسود</div><div>عدد الأجسام المنفصلة: <b class="tn2">0</b></div></div>
+    <div class="cmd"><button class="pri chk">✓ تحقّق</button></div><div class="fb"></div></div>`,
+  conv: b => `<div class="blk act ${st.done[b.id] ? 'done' : ''}" data-a="${b.id}"><h3>${b.title || 'المرشّح 3×3: اختر النافذة المناسبة'}</h3><p>${b.q} <span class="note">اضغط على أي بكسل في الصورة الأصلية لترى كيف حُسبت قيمته الجديدة.</span></p>
+    <div class="cmd mzt">${b.tasks.map((t, i) => `<button data-m="${i}" class="${i ? '' : 'on'}">المهمة ${i + 1}</button>`).join('')}</div><p class="rd cvq"></p>
+    <div class="imw"><figure><svg class="ims cv0" viewBox="0 0 ${imgOf(b.img)[0].length * 30} ${b.img.length * 30}" role="img" aria-label="الصورة الأصلية"></svg><figcaption>الصورة الأصلية</figcaption></figure>
+    <figure><div class="kgrid" aria-label="المرشّح"></div><figcaption><select class="ck" aria-label="المرشّح"><option value="">اختر مرشّحًا…</option>${(b.ks || Object.keys(KR)).map(k => `<option value="${k}">${KR[k].n}</option>`).join('')}</select></figcaption></figure>
+    <figure><svg class="ims cv1" viewBox="0 0 ${imgOf(b.img)[0].length * 30} ${b.img.length * 30}" role="img" aria-label="الناتج"></svg><figcaption>الناتج</figcaption></figure></div>
+    <p class="note cvx"></p><div class="cmd"><button class="pri chk">✓ تحقّق من المهمة</button></div><div class="fb"></div></div>`,
+  blob: b => `<div class="blk act ${st.done[b.id] ? 'done' : ''}" data-a="${b.id}"><h3>${b.title || 'أين الكرة؟ قرّر الحركة'}</h3><p>${b.q}</p>
+    <div class="rule blr"><div>المركز = متوسط أرقام أعمدة البكسلات البيضاء (الأعمدة من 0 يسارًا إلى ${imgOf(b.frames[0])[0].length - 1} يمينًا).</div><div>إذا لا يوجد بكسل أبيض ← ابحث · إذا البكسلات البيضاء ≥ ${b.stop} ← توقّف · إذا المركز < ${b.mid[0]} ← يسار · إذا المركز > ${b.mid[1]} ← يمين · وإلا ← تقدّم</div></div>
+    <div class="blg">${b.frames.map((f, i) => `<figure><svg class="ims blf" data-i="${i}" viewBox="0 0 ${f[0].length * 24} ${f.length * 24 + 16}" role="img" aria-label="الصورة ${i + 1}"></svg><figcaption>الصورة ${i + 1}<select data-i="${i}" aria-label="قرار الصورة ${i + 1}"><option value="">؟</option>${BLC.map((c, k) => `<option value="${k}">${c}</option>`).join('')}</select><span class="ald"></span></figcaption></figure>`).join('')}</div>
+    <div class="cmd"><button class="pri chk">✓ تحقّق من القرارات</button></div><div class="fb"></div></div>`,
+  bandit: b => `<div class="blk act ${st.done[b.id] ? 'done' : ''}" data-a="${b.id}"><h3>${b.title || (b.mode === 'eps' ? 'كم نستكشف؟' : 'أي طريق يعطي مكافأة أكبر؟')}</h3><p>${b.q}</p>
+    ${b.mode === 'eps' ? `<div class="mzw"><div class="rule"><div><b>في كل محاولة</b></div><div>بنسبة <select class="be" aria-label="نسبة الاستكشاف">${b.eps.map(e => `<option value="${e}">${Math.round(e * 100)}%</option>`).join('')}</select> من المرات: جرّب طريقًا عشوائيًا (استكشاف)</div><div>وفي باقي المرات: اختر الطريق الأفضل حتى الآن (استغلال)</div></div>
+      <div><p class="note">نشغّل ${b.runs || 200} روبوتًا، لكل منها ${b.N} محاولة على ${b.arms.length} طرق، ونحسب متوسط مجموع المكافآت.</p><div class="cmd"><button class="pri go">▶ شغّل الروبوتات</button></div><ol class="pclog"></ol></div></div>`
+      : `<div class="bdg">${b.arms.map((a, i) => `<button class="bda" data-i="${i}"><b>${a}</b><span class="bdn">جرّبته 0 مرة</span><span class="bdm">المتوسط —</span></button>`).join('')}</div>
+      <p class="rd">المحاولات المتبقية: <b class="bdr">${b.N}</b> · مجموع المكافآت: <b class="bdt">0</b> · آخر مكافأة: <b class="bdl">—</b></p>
+      <div class="kq bdq" hidden>أي طريق هو الأفضل في رأيك؟ <select class="bdx" aria-label="الطريق الأفضل"><option value="">؟</option>${b.arms.map((a, i) => `<option value="${i}">${a}</option>`).join('')}</select> <button class="pri chk">✓ تحقّق</button></div>
+      <div class="cmd"><button class="again">⟲ جولة جديدة</button></div>`}<div class="fb"></div></div>`,
+  qgrid: b => `<div class="blk act ${st.done[b.id] ? 'done' : ''}" data-a="${b.id}"><h3>${b.title || 'الروبوت يتعلّم بالمكافأة'}</h3><p>${b.q}</p>
+    <div class="mzw"><div><svg class="mzs qgs" role="img" aria-label="عالم الروبوت"></svg><p class="kleg"><span><i style="background:#fde68a"></i>الهدف +${b.rg || 10}</span><span><i style="background:#fecaca"></i>حفرة −${b.rp || 10}</span><span>كل خطوة ${b.rs ?? -1}</span></p></div>
+    <div><p class="rd">حلقات التعلّم: <b class="qge">0</b></p><div class="cmd"><button class="pri q1">▶ حلقة واحدة (شاهد)</button><button class="q20">⏩ 20 حلقة</button></div>
+    <div class="cmd"><button class="qt">🧪 اختبر: اتبع أفضل سهم</button><button class="rs">⟲ امسح الذاكرة</button></div>
+    <p class="note">${b.note || 'الرقم في كل خانة هو «قيمة» أفضل حركة منها: كم مكافأة يتوقع الروبوت إذا بدأ من هنا. السهم هو الحركة الأفضل حتى الآن.'}</p><ol class="pclog"></ol></div></div><div class="fb"></div></div>`,
+  evo: b => `<div class="blk act ${st.done[b.id] ? 'done' : ''}" data-a="${b.id}"><h3>${b.title || 'طوّر الروبوت الأسرع'}</h3><p>${b.q} <span class="note">اختر أبوين (روبوتين)، ثم أنتج الجيل التالي.</span></p>
+    <p class="rd">الجيل: <b class="evg">1</b> من ${b.gens} · أفضل نقاط: <b class="evb">0</b> · الهدف: ${b.goal}</p><div class="evp"></div>
+    <div class="cmd"><button class="pri go">🧬 أنتج الجيل التالي</button><button class="again">⟲ ابدأ من جديد</button></div><ol class="pclog evl"></ol><div class="fb"></div></div>`
+});
+Object.assign(B, {
+  odo(el, b) {
+    const F = el.querySelector('.fb'), S = el.querySelector('.ods'), M = b.max || 200, X = d => 50 + Math.min(d, M * 1.04) / M * 440, tol = b.tol || 3, ok = {}, log = el.querySelector('.pclog');
+    let busy = false;
+    const draw = (d, tgt) => { let h = `<rect width="520" height="120" fill="#fffdf5"/><rect x="50" y="70" width="${440 * 1.04}" height="22" fill="#e2e8f0"/>`;
+      for (let c = 0; c <= M; c += 10) h += `<line x1="${X(c)}" y1="70" x2="${X(c)}" y2="${c % 50 ? 78 : 86}" stroke="#334155" stroke-width="${c % 50 ? 1 : 2}"/>${c % 50 ? '' : `<text x="${X(c)}" y="108" text-anchor="middle" font-size="12" fill="#334155">${c}</text>`}`;
+      if (tgt !== undefined) h += `<line x1="${X(tgt)}" y1="18" x2="${X(tgt)}" y2="92" stroke="#16a34a" stroke-width="3" stroke-dasharray="5 4"/><text x="${X(tgt)}" y="14" text-anchor="middle" font-size="12" font-weight="800" fill="#16a34a">الهدف ${tgt}</text>`;
+      h += `<g transform="translate(${X(d)},52)"><rect x="-40" y="-18" width="40" height="30" rx="7" fill="#1d4ed8"/><rect x="-6" y="-14" width="8" height="10" rx="2" fill="#e2e8f0"/><circle cx="-30" cy="14" r="6" fill="#111"/><circle cx="-10" cy="14" r="6" fill="#111"/></g>`;
+      S.innerHTML = h };
+    const anim = (to, tgt, done) => { busy = true; let k = 0; const N = 24; const f = () => { draw(to * k / N, tgt); if (k++ < N) return setTimeout(f, 40); busy = false; done && done() }; f() };
+    draw(0);
+    const fin = () => { if (b.targets.every((_, i) => ok[i])) { el.classList.add('done'); fb(F, true, b.w || 'وصلت إلى كل الأهداف بالحساب!'); star(b.id) } };
+    if (st.done[b.id]) { b.targets.forEach((t, i) => { ok[i] = 1; el.querySelectorAll('.odt')[i].value = +(t / b.v).toFixed(2); el.querySelectorAll('.ald')[i].textContent = '✓' }); el.querySelector('.odc').textContent = b.v * (b.ct || 2); el.querySelector('.odv').value = b.v; fb(F, true, b.w || '') }
+    el.querySelector('.cal').onclick = () => { if (busy) return; const d = b.v * (b.ct || 2); anim(d, undefined, () => { el.querySelector('.odc').textContent = d }) };
+    el.querySelector('.odv').oninput = e => { const v = +e.target.value; e.target.classList.toggle('ok', Math.abs(v - b.v) <= .25); e.target.classList.toggle('no', !!e.target.value && Math.abs(v - b.v) > .25) };
+    el.querySelectorAll('.odg').forEach(bt => bt.onclick = () => { if (busy) return; const i = +bt.dataset.i, t = +el.querySelectorAll('.odt')[i].value, tg = b.targets[i], sp = el.querySelectorAll('.ald')[i];
+      if (!(t > 0)) { F.textContent = 'اكتب الزمن أولًا.'; return } const d = Math.round(b.v * t * 10) / 10, e = Math.round((d - tg) * 10) / 10;
+      anim(d, tg, () => { const good = Math.abs(e) <= tol; sp.textContent = good ? '✓' : e > 0 ? `تجاوز ${e} سم` : `نقص ${-e} سم`; sp.style.color = good ? 'var(--ok)' : 'var(--bad)';
+        log.insertAdjacentHTML('beforeend', `<li>الهدف ${tg} سم، الزمن ${t} ث ← قطع ${d} سم ${good ? '✓' : '✗'}</li>`);
+        if (good) { ok[i] = 1; F.textContent = ''; fin() } else fb(F, false, b.hint || 'احسب السرعة من جولة المعايرة أولًا، ثم اقسم المسافة على السرعة.') }) });
+  },
+  drift(el, b) {
+    const F = el.querySelector('.fb'), S = el.querySelector('.dfs'), L = b.S || 100, laps = b.laps || 3, C = [[L, 0], [L, L], [0, L], [0, 0]], log = el.querySelector('.pclog'), tried = new Set();
+    const P = ([x, y]) => [50 + x * 220 / L, 270 - y * 220 / L];
+    const base = () => { let h = `<rect width="320" height="320" fill="#fffdf5"/><path d="M${P([0, 0])}L${P(C[0])}L${P(C[1])}L${P(C[2])}Z" fill="none" stroke="#94a3b8" stroke-width="4" stroke-dasharray="8 6"/>`;
+      el.querySelectorAll('.dfm input').forEach((c, i) => { if (c.checked) { const [x, y] = P(C[i]); h += `<rect x="${x - 12}" y="${y - 12}" width="24" height="24" fill="#111827"/>` } });
+      C.forEach((c, i) => { const [x, y] = P(c); h += `<text x="${x + (i === 0 || i === 1 ? 22 : -22)}" y="${y + (i === 1 || i === 2 ? -10 : 22)}" text-anchor="middle" font-size="13" font-weight="800" fill="#334155">${i === 3 ? 'البداية / 4' : 'الركن ' + (i + 1)}</text>` }); return h };
+    const sim = (d, marks) => { let x = 0, y = 0, h = 0, m = 0; const pts = [[0, 0]], fix = [];
+      for (let l = 0; l < laps; l++) for (let c = 0; c < 4; c++) { x += L * Math.cos(h * Math.PI / 180); y += L * Math.sin(h * Math.PI / 180); pts.push([x, y]); m = Math.max(m, Math.hypot(x - C[c][0], y - C[c][1]));
+        if (marks.includes(c)) { fix.push([[x, y], C[c]]); x = C[c][0]; y = C[c][1]; h = 90 * (c + 1); pts.push([x, y]) } else h += 90 + d }
+      return { m: Math.round(m * 10) / 10, pts, fix } };
+    const draw = (r, k) => { let h = base(); if (r) { const p = r.pts.slice(0, k).map(P); h += `<polyline points="${p.map(q => q.join(',')).join(' ')}" fill="none" stroke="#e11d48" stroke-width="3"/>`; const q = p[p.length - 1]; if (q) h += `<circle cx="${q[0]}" cy="${q[1]}" r="8" fill="#1d4ed8" stroke="#fff" stroke-width="2"/>` } S.innerHTML = h };
+    draw(); el.querySelectorAll('.dfm input').forEach(c => c.onchange = () => draw());
+    if (st.done[b.id]) fb(F, true, b.w || '');
+    let busy = false;
+    el.querySelector('.go').onclick = () => { if (busy) return; const d = b.errs ? parseFloat(el.querySelector('.dfe').value) : b.err, marks = [...el.querySelectorAll('.dfm input')].filter(c => c.checked).map(c => +c.dataset.c), r = sim(d, marks);
+      let k = 1; busy = true; const f = () => { draw(r, ++k); if (k < r.pts.length) return setTimeout(f, 160); busy = false;
+        log.insertAdjacentHTML('beforeend', `<li>خطأ الانعطاف ${d}°${b.marks ? `، العلامات: ${marks.length}` : ''} ← أكبر بُعد عن المسار الصحيح: ${r.m} سم</li>`); tried.add(d);
+        if (b.marks) { if (r.m <= b.tol && marks.length <= b.max) { el.classList.add('done'); fb(F, true, b.w || ''); star(b.id) } else if (r.m <= b.tol) fb(F, false, `الخطأ صغير، لكنك استخدمت ${marks.length} علامات. هل تكفي ${b.max}؟`); else fb(F, false, b.hint || 'الخطأ ما زال كبيرًا. أين تضع العلامات لتقطع تراكم الخطأ؟') }
+        else if (b.errs && b.errs.every(e => tried.has(e))) { el.classList.add('done'); fb(F, true, b.w || 'جرّبت كل القيم. قارن الأرقام في السجل.'); star(b.id) }
+        else if (b.errs) F.textContent = `جرّبت ${tried.size} من ${b.errs.length} قيم. غيّر الخطأ وجرّب مرة أخرى.` }; f() };
+  },
+  scan(el, b) {
+    const F = el.querySelector('.fb'), S = el.querySelector('.scs'), n = b.n, c = Math.floor(n / 2), cs = 36, mk = new Set(), cell = b.cell || 20; let hi = -1;
+    const ans = new Set(b.rd.filter(r => r[1]).map(([a, d]) => `${c + DIR8[a][0] * d},${c + DIR8[a][1] * d}`));
+    const draw = () => { let h = '';
+      for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) h += `<rect data-x="${x}" data-y="${y}" x="${x * cs}" y="${y * cs}" width="${cs}" height="${cs}" fill="${mk.has(x + ',' + y) ? '#334155' : '#f8fafc'}" stroke="#cbd5e1" style="cursor:pointer"/>`;
+      if (hi >= 0) { const [a, d] = b.rd[hi], [dx, dy] = DIR8[a], L = d || (n - c - 1); h += `<line x1="${(c + .5) * cs}" y1="${(c + .5) * cs}" x2="${(c + .5 + dx * (L - (d ? .35 : 0))) * cs}" y2="${(c + .5 + dy * (L - (d ? .35 : 0))) * cs}" stroke="#f59e0b" stroke-width="5" stroke-dasharray="${d ? '' : '6 6'}" pointer-events="none"/>`;
+        for (let k = 1; k <= (d || 0); k++) h += `<text x="${(c + .5 + dx * k) * cs}" y="${(c + .5 + dy * k) * cs + 5}" text-anchor="middle" font-size="12" font-weight="800" fill="#b45309" pointer-events="none">${k * cell}</text>` }
+      h += `<g transform="translate(${(c + .5) * cs},${(c + .5) * cs})" pointer-events="none"><rect x="-13" y="-15" width="26" height="30" rx="6" fill="#1d4ed8"/><rect x="-9" y="-15" width="18" height="7" rx="2" fill="#e2e8f0"/></g>`;
+      S.innerHTML = h; el.querySelector('.scn').textContent = mk.size;
+      el.querySelectorAll('.sct tbody tr').forEach((t, i) => t.classList.toggle('cur', i === hi)) };
+    if (st.done[b.id]) { ans.forEach(k => mk.add(k)); fb(F, true, b.w || '') }
+    draw();
+    el.querySelector('.sct tbody').onclick = e => { const t = e.target.closest('tr'); if (!t) return; hi = +t.dataset.i; draw() };
+    S.onclick = e => { const r = e.target.closest('rect[data-x]'); if (!r) return; const k = r.dataset.x + ',' + r.dataset.y; if (k === c + ',' + c) return; mk.has(k) ? mk.delete(k) : mk.add(k); F.textContent = ''; draw() };
+    el.querySelector('.rs').onclick = () => { mk.clear(); draw() };
+    el.querySelector('.chk').onclick = () => { const good = [...mk].filter(k => ans.has(k)).length, bad = mk.size - good, miss = ans.size - good;
+      if (!bad && !miss) { el.classList.add('done'); fb(F, true, b.w || 'الخريطة مطابقة للقراءات.'); star(b.id) }
+      else fb(F, false, `صحيحة: ${good} · زائدة: ${bad} · ناقصة: ${miss}. ${b.hint || 'عُدّ الخانات من الروبوت في اتجاه كل قراءة: المسافة ÷ ' + cell + ' = عدد الخانات.'}`) };
+  },
+  filt(el, b) {
+    const F = el.querySelector('.fb'), G = el.querySelector('.flg'), D = b.data, N = D.length, mx = b.max || Math.max(...D) * 1.1, log = el.querySelector('.pclog');
+    const X = i => 30 + i * 480 / (N - 1), Y = v => 200 - Math.min(v, mx) / mx * 180, lt = b.dir === 'gt' ? (v => v > b.thr) : (v => v < b.thr);
+    const filt = (t, k) => D.map((_, i) => { const w = D.slice(Math.max(0, i - k + 1), i + 1); if (t === 'avg') return Math.round(w.reduce((a, v) => a + v, 0) / w.length * 10) / 10; if (t === 'med') { const s = w.slice().sort((a, c) => a - c); return s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2 } return D[i] });
+    const draw = (f, stop) => { let h = `<rect width="520" height="220" fill="#fffdf5"/>`;
+      for (let v = 0; v <= mx; v += (b.step || 20)) h += `<line x1="30" x2="510" y1="${Y(v)}" y2="${Y(v)}" stroke="#e2e8f0"/><text x="24" y="${Y(v) + 4}" text-anchor="end" font-size="11" fill="#64748b">${v}</text>`;
+      h += `<line x1="${X(b.ev)}" x2="${X(b.ev)}" y1="16" y2="200" stroke="#16a34a" stroke-width="3" stroke-dasharray="5 4"/><line x1="30" x2="510" y1="${Y(b.thr)}" y2="${Y(b.thr)}" stroke="#e11d48" stroke-width="2"/>`;
+      h += `<polyline points="${D.map((v, i) => X(i) + ',' + Y(v)).join(' ')}" fill="none" stroke="#94a3b8" stroke-width="2"/>` + D.map((v, i) => `<circle cx="${X(i)}" cy="${Y(v)}" r="3" fill="#94a3b8"/>`).join('');
+      if (f) h += `<polyline points="${f.slice(0, stop < 0 ? N : stop + 1).map((v, i) => X(i) + ',' + Y(v)).join(' ')}" fill="none" stroke="var(--c)" stroke-width="4"/>`;
+      if (stop >= 0) h += `<text x="${X(stop)}" y="14" text-anchor="middle" font-size="13" font-weight="800" fill="#e11d48">✋ توقّف</text><line x1="${X(stop)}" x2="${X(stop)}" y1="18" y2="200" stroke="#e11d48" stroke-width="2"/>`;
+      G.innerHTML = h };
+    draw(); if (st.done[b.id] && b.ans) { el.querySelector('.ft').value = b.ans[0]; el.querySelector('.fk').value = b.ans[1]; const f = filt(b.ans[0], b.ans[1]); draw(f, f.findIndex(lt)); fb(F, true, b.w || '') }
+    el.querySelector('.go').onclick = () => { const t = el.querySelector('.ft').value, k = +el.querySelector('.fk').value, f = filt(t, k), s = f.findIndex(lt); draw(f, s);
+      const nm = t === 'none' ? FTN.none : `${FTN[t]} (${k})`;
+      if (s < 0) { log.insertAdjacentHTML('beforeend', `<li>${nm}: لم يتوقف أبدًا ✗</li>`); fb(F, false, 'الروبوت لم يتوقف واصطدم بالعائق!'); return }
+      if (s < b.ev) { log.insertAdjacentHTML('beforeend', `<li>${nm}: توقّف وهمي عند القراءة ${s + 1} ✗</li>`); fb(F, false, b.hint || 'توقّف الروبوت قبل العائق الحقيقي بسبب قراءة خاطئة.'); return }
+      if (s - b.ev > b.late) { log.insertAdjacentHTML('beforeend', `<li>${nm}: تأخّر ${s - b.ev} قراءات ✗</li>`); fb(F, false, b.hint2 || 'المرشّح بطيء جدًا: تأخّر الروبوت. جرّب عددًا أقل من القراءات أو مرشّحًا آخر.'); return }
+      log.insertAdjacentHTML('beforeend', `<li>${nm}: توقّف بعد ${s - b.ev} قراءة من بداية العائق ✓</li>`); el.classList.add('done'); fb(F, true, b.w || ''); star(b.id) };
+  },
+  fuse(el, b) {
+    const F = el.querySelector('.fb'), sel = el.querySelector('.fz');
+    const dec = (r, rule) => { const k = r.filter(Boolean).length; return rule === 'a0' ? r[0] : rule === 'all' ? k === r.length : rule === 'any' ? k > 0 : k * 2 > r.length };
+    const run = rule => { let good = 0; el.querySelectorAll('.fzt tbody tr').forEach((tr, i) => { const s = b.scen[i], d = !!dec(s.r, rule), ok = d === !!s.t; if (ok) good++;
+      tr.className = ok ? 'ok' : 'no'; tr.querySelector('.fzd').textContent = (d ? 'عائق' : 'لا شيء') + (ok ? ' ✓' : ' ✗') }); return good };
+    if (st.done[b.id] && b.ans) { sel.value = b.ans; run(b.ans); fb(F, true, b.w || '') }
+    sel.onchange = () => { F.textContent = '' };
+    el.querySelector('.go').onclick = () => { if (!sel.value) { F.textContent = 'اختر قاعدة أولًا.'; return } const g = run(sel.value);
+      if (g === b.scen.length) { el.classList.add('done'); fb(F, true, b.w || ''); star(b.id) } else fb(F, false, `أصابت القاعدة في ${g} من ${b.scen.length} مواقف. ${b.hint || ''}`) };
+  },
+  thr(el, b) {
+    const F = el.querySelector('.fb'), I = imgOf(b.img), H = I.length, W = I[0].length, tt = el.querySelector('.tt'), cs = 30, COL = ['#fff', '#fde68a', '#bae6fd', '#bbf7d0', '#fbcfe8', '#ddd6fe'];
+    el.querySelector('.th0').innerHTML = I.map((r, y) => r.map((v, x) => `<rect x="${x * cs}" y="${y * cs}" width="${cs}" height="${cs}" fill="${gray(v)}"/><text x="${x * cs + 15}" y="${y * cs + 20}" text-anchor="middle" font-size="13" fill="${v > 5 ? '#0d1b2a' : '#fff'}">${v}</text>`).join('')).join('');
+    const ok = t => blobs(I.map(r => r.map(v => v >= t ? 1 : 0))).n === b.objects && (!b.need || b.need.includes(t));
+    const draw = () => { const t = +tt.value, Bn = I.map(r => r.map(v => v >= t ? 1 : 0)), bl = blobs(Bn);
+      el.querySelector('.th1').innerHTML = Bn.map((r, y) => r.map((v, x) => `<rect x="${x * cs}" y="${y * cs}" width="${cs}" height="${cs}" fill="${v ? COL[(bl.lab[y][x] - 1) % COL.length] : '#0f172a'}" stroke="#334155" stroke-width=".5"/>`).join('')).join('');
+      el.querySelector('.tn2').textContent = bl.n; return bl.n };
+    if (st.done[b.id]) { tt.value = [1, 2, 3, 4, 5, 6, 7, 8, 9].find(ok); fb(F, true, b.w || '') }
+    draw(); tt.onchange = () => { draw(); F.textContent = '' };
+    el.querySelector('.chk').onclick = () => { const t = +tt.value, n = draw();
+      if (ok(t)) { el.classList.add('done'); fb(F, true, b.w || ''); star(b.id) } else fb(F, false, n !== b.objects ? `المطلوب ${b.objects} ${b.objects === 1 ? 'جسم' : 'أجسام'}، والعتبة الحالية تعطي ${n}. ${b.hint || ''}` : (b.hint2 || 'عدد الأجسام صحيح، لكن شكلها ناقص أو فيه أجزاء من الخلفية. جرّب عتبة أخرى.')) };
+  },
+  conv(el, b) {
+    const F = el.querySelector('.fb'), I = imgOf(b.img), cs = 30, ck = el.querySelector('.ck'), okT = {}; let cur = 0, px = null;
+    el.querySelector('.cv0').innerHTML = I.map((r, y) => r.map((v, x) => `<rect data-x="${x}" data-y="${y}" x="${x * cs}" y="${y * cs}" width="${cs}" height="${cs}" fill="${gray(v)}" stroke="#94a3b8" stroke-width=".5" style="cursor:pointer"/>`).join('')).join('');
+    const tabs = el.querySelector('.mzt');
+    const draw = () => { const K = KR[ck.value]; el.querySelector('.cvq').textContent = b.tasks[cur].q;
+      el.querySelector('.kgrid').innerHTML = K ? K.k.map(v => `<span class="${v > 0 ? 'p' : v < 0 ? 'n' : ''}">${v}</span>`).join('') + `<i>${K.d > 1 ? `ثم نقسم على ${K.d}` : ''}${K.abs ? ' ونأخذ القيمة دون إشارة' : ''}</i>` : '<i>اختر مرشّحًا</i>';
+      const O = K ? convImg(I, K) : null; let h = '';
+      if (O) h = O.map((r, y) => r.map((s, x) => `<rect x="${x * cs}" y="${y * cs}" width="${cs}" height="${cs}" fill="${gray(convShow(s, K))}" stroke="#94a3b8" stroke-width=".5"/>`).join('')).join('');
+      if (px) { const [x, y] = px; h += `<rect x="${x * cs}" y="${y * cs}" width="${cs}" height="${cs}" fill="none" stroke="#f59e0b" stroke-width="4"/>`;
+        el.querySelectorAll('.cv0 .hl').forEach(e => e.remove()); el.querySelector('.cv0').insertAdjacentHTML('beforeend', `<rect class="hl" x="${(x - 1) * cs}" y="${(y - 1) * cs}" width="${cs * 3}" height="${cs * 3}" fill="none" stroke="#f59e0b" stroke-width="4" pointer-events="none"/>`);
+        if (K) { const H = I.length, W = I[0].length, g = (u, v) => I[Math.max(0, Math.min(H - 1, v))][Math.max(0, Math.min(W - 1, u))], parts = []; let s = 0;
+          for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) { const w = K.k[(j + 1) * 3 + i + 1]; if (w) { parts.push(`${g(x + i, y + j)}×${w}`); s += g(x + i, y + j) * w } }
+          el.querySelector('.cvx').textContent = `البكسل المختار: ${parts.join(' + ')} = ${s}${K.d > 1 || K.abs ? ` ← ${K.abs ? '|' + s + '|' : s} ÷ ${K.d} ≈ ${convShow(s, K)}` : ''} (القيم من 0 إلى 9)` } }
+      el.querySelector('.cv1').innerHTML = h;
+      tabs.querySelectorAll('button').forEach((q, i) => { q.classList.toggle('on', i === cur); q.textContent = `المهمة ${i + 1}${okT[i] ? ' ✓' : ''}` }) };
+    if ((b.ks || Object.keys(KR)).includes('id')) ck.value = 'id';
+    if (st.done[b.id]) { b.tasks.forEach((_, i) => okT[i] = 1); ck.value = b.tasks[0].ans; fb(F, true, b.w || '') }
+    draw();
+    tabs.onclick = e => { const x = e.target.closest('[data-m]'); if (!x) return; cur = +x.dataset.m; F.textContent = ''; draw() };
+    ck.onchange = () => { F.textContent = ''; draw() };
+    el.querySelector('.cv0').onclick = e => { const r = e.target.closest('rect[data-x]'); if (!r) return; px = [+r.dataset.x, +r.dataset.y]; draw() };
+    el.querySelector('.chk').onclick = () => { if (!ck.value) { F.textContent = 'اختر مرشّحًا أولًا.'; return }
+      if (ck.value === b.tasks[cur].ans) { okT[cur] = 1; draw(); if (b.tasks.every((_, i) => okT[i])) { el.classList.add('done'); fb(F, true, b.w || 'أنجزت كل المهام!'); star(b.id) } else fb(F, true, b.tasks[cur].w || 'انتقل إلى المهمة التالية.') }
+      else fb(F, false, b.tasks[cur].h || 'قارن الناتج بالمطلوب، وجرّب مرشّحًا آخر.') };
+  },
+  blob(el, b) {
+    const F = el.querySelector('.fb'), cs = 24;
+    const draw = (i, show) => { const f = imgOf(b.frames[i]), W = f[0].length, H = f.length, r = blobCmd(b.frames[i], b); let h = '';
+      f.forEach((row, y) => row.forEach((v, x) => h += `<rect x="${x * cs}" y="${y * cs}" width="${cs}" height="${cs}" fill="${v ? '#fff' : '#0f172a'}" stroke="#334155" stroke-width=".5"/>`));
+      h += `<rect x="${(b.mid[0] + .5) * cs}" y="0" width="${(b.mid[1] - b.mid[0]) * cs}" height="${H * cs}" fill="#16a34a" opacity=".25"/>`;
+      for (let x = 0; x < W; x++) h += `<text x="${x * cs + cs / 2}" y="${H * cs + 13}" text-anchor="middle" font-size="11" fill="#64748b">${x}</text>`;
+      if (show && r.cx !== null) h += `<line x1="${(r.cx + .5) * cs}" x2="${(r.cx + .5) * cs}" y1="0" y2="${H * cs}" stroke="#e11d48" stroke-width="3"/>`;
+      el.querySelector(`.blf[data-i="${i}"]`).innerHTML = h; return r };
+    b.frames.forEach((_, i) => draw(i));
+    const sels = [...el.querySelectorAll('.blg select')];
+    if (st.done[b.id]) { sels.forEach((s, i) => { const r = draw(i, 1); s.value = r.c; s.classList.add('ok') }); fb(F, true, b.w || '') }
+    el.querySelector('.chk').onclick = () => { let good = 0, empty = 0;
+      sels.forEach((s, i) => { const r = draw(i, 1), sp = s.parentNode.querySelector('.ald'); if (s.value === '') { empty++; return } const ok = +s.value === r.c; if (ok) good++;
+        s.classList.toggle('ok', ok); s.classList.toggle('no', !ok); sp.textContent = ` بيضاء ${r.n}${r.cx !== null ? ` · المركز ${Math.round(r.cx * 10) / 10}` : ''}` });
+      if (empty) { F.textContent = 'اختر قرارًا لكل صورة.'; return }
+      if (good === sels.length) { el.classList.add('done'); fb(F, true, b.w || ''); star(b.id) } else fb(F, false, `${good} من ${sels.length} صحيحة. الخط الأحمر هو المركز، والمنطقة الخضراء هي «الأمام».`) };
+  },
+  bandit(el, b) {
+    const F = el.querySelector('.fb'), n = b.arms.length, best = b.means.indexOf(Math.max(...b.means));
+    const play = (eps, N, R, noise) => { const cnt = Array(n).fill(0), sum = Array(n).fill(0); let tot = 0;
+      for (let t = 0; t < N; t++) { let a; if (R() < eps) a = Math.floor(R() * n); else { let bv = -1; a = 0; for (let i = 0; i < n; i++) { const v = cnt[i] ? sum[i] / cnt[i] : 0; if (v > bv) { bv = v; a = i } } }
+        const r = Math.max(0, Math.min(10, Math.round(b.means[a] + (R() * 2 - 1) * noise))); cnt[a]++; sum[a] += r; tot += r } return tot };
+    if (b.mode === 'eps') {
+      const avg = e => { const R = rng6(5); let s = 0; const runs = b.runs || 200; for (let k = 0; k < runs; k++) s += play(e, b.N, R, b.noise ?? 2); return Math.round(s / runs * 10) / 10 };
+      const res = b.eps.map(avg), top = b.eps[res.indexOf(Math.max(...res))];
+      if (st.done[b.id]) { el.querySelector('.be').value = top; fb(F, true, b.w || '') }
+      el.querySelector('.go').onclick = () => { const e = +el.querySelector('.be').value, v = res[b.eps.indexOf(e)];
+        el.querySelector('.pclog').insertAdjacentHTML('beforeend', `<li>استكشاف ${Math.round(e * 100)}% ← متوسط مجموع المكافآت: ${v} من ${b.N * 10}</li>`);
+        if (e === top) { el.classList.add('done'); fb(F, true, b.w || ''); star(b.id) } else fb(F, false, b.hint || 'جرّب نسبة أخرى، وقارن المتوسطات في السجل.') };
+      return }
+    let seed = 3, R = rng6(seed), cnt, sum, tot, left;
+    const reset = () => { cnt = Array(n).fill(0); sum = Array(n).fill(0); tot = 0; left = b.N; R = rng6(seed += 17); draw(); el.querySelector('.bdq').hidden = true; el.querySelector('.bdl').textContent = '—'; F.textContent = '' };
+    const draw = () => { el.querySelectorAll('.bda').forEach((bt, i) => { bt.querySelector('.bdn').textContent = `جرّبته ${cnt[i]} ${cnt[i] === 1 ? 'مرة' : 'مرات'}`; bt.querySelector('.bdm').textContent = `المتوسط ${cnt[i] ? Math.round(sum[i] / cnt[i] * 10) / 10 : '—'}`; bt.disabled = left <= 0 });
+      el.querySelector('.bdr').textContent = left; el.querySelector('.bdt').textContent = tot };
+    reset();
+    if (st.done[b.id]) fb(F, true, b.w || '');
+    el.querySelector('.bdg').onclick = e => { const bt = e.target.closest('.bda'); if (!bt || left <= 0) return; const i = +bt.dataset.i, r = Math.max(0, Math.min(10, Math.round(b.means[i] + (R() * 2 - 1) * (b.noise ?? 2))));
+      cnt[i]++; sum[i] += r; tot += r; left--; el.querySelector('.bdl').textContent = `${r} من ${b.arms[i]}`; draw(); if (!left) el.querySelector('.bdq').hidden = false };
+    el.querySelector('.chk').onclick = () => { const g = el.querySelector('.bdx').value; if (g === '') { F.textContent = 'اختر طريقًا.'; return }
+      if (cnt.some(c => !c)) { fb(F, false, 'لم تجرّب كل الطرق! كيف تعرف الأفضل دون أن تجرّب؟ اضغط «جولة جديدة».'); return }
+      if (+g !== best) { fb(F, false, `ليس هذا. متوسطاته الحقيقية: ${b.arms.map((a, i) => a + ' ' + b.means[i]).join('، ')}. جرّبت بعضها مرات قليلة جدًا؟ اضغط «جولة جديدة».`); return }
+      if (tot < b.goal) { fb(F, false, `عرفت الأفضل، لكن مجموعك ${tot} أقل من ${b.goal}: استكشفت كثيرًا ولم تستغل ما عرفته. جولة جديدة؟`); return }
+      el.classList.add('done'); fb(F, true, (b.w || '') + ` مجموعك ${tot}.`); star(b.id) };
+    el.querySelector('.again').onclick = reset;
+  },
+  qgrid(el, b) {
+    const F = el.querySelector('.fb'), G = gridOf(b.g.map(r => r.replace('G', 'E'))), S = el.querySelector('.qgs'), cs = 52, W = G.W, H = G.H, log = el.querySelector('.pclog');
+    S.setAttribute('viewBox', `0 0 ${W * cs} ${H * cs}`);
+    const A = [[0, -1], [1, 0], [0, 1], [-1, 0]], AR = ['↑', '→', '↓', '←'], al = b.alpha || .5, ga = b.gamma || .9, ep = b.eps || .2, rs = b.rs ?? -1;
+    let Q, eps0, R, busy = false;
+    const reset = () => { Q = {}; eps0 = 0; R = rng6(11); log.innerHTML = ''; draw() };
+    const q = s => Q[s] || (Q[s] = [0, 0, 0, 0]), term = (x, y) => G.c[y][x] === 'E' || G.c[y][x] === 'X';
+    const bestA = s => { const v = q(s), m = Math.max(...v), c = v.map((x, i) => x === m ? i : -1).filter(i => i >= 0); return c.length === 1 ? c[0] : c[Math.floor(R() * c.length)] };
+    const stepF = (x, y, a) => { let nx = x + A[a][0], ny = y + A[a][1]; if (!G.open(nx, ny)) { nx = x; ny = y } const c = G.c[ny][nx]; return [nx, ny, c === 'E' ? (b.rg || 10) : c === 'X' ? -(b.rp || 10) : rs] };
+    const draw = (pos, path) => { let h = '';
+      G.c.forEach((r, y) => r.forEach((v, x) => { const k = x + ',' + y, vis = Q[k] && Q[k].some(z => z);
+        h += `<rect x="${x * cs}" y="${y * cs}" width="${cs}" height="${cs}" fill="${v === '#' ? '#334155' : v === 'E' ? '#fde68a' : v === 'X' ? '#fecaca' : v === 'S' ? '#bbf7d0' : '#f8fafc'}" stroke="#cbd5e1"/>`;
+        if (v === 'E') h += `<text x="${(x + .5) * cs}" y="${(y + .5) * cs + 6}" text-anchor="middle" font-size="16" font-weight="800" fill="#92400e">🏁 +${b.rg || 10}</text>`;
+        else if (v === 'X') h += `<text x="${(x + .5) * cs}" y="${(y + .5) * cs + 6}" text-anchor="middle" font-size="16" font-weight="800" fill="#991b1b">⚠ −${b.rp || 10}</text>`;
+        else if (v !== '#' && vis) { const m = Math.max(...Q[k]), a = Q[k].indexOf(m); h += `<text x="${(x + .5) * cs}" y="${(y + .5) * cs - 6}" text-anchor="middle" font-size="18" font-weight="800" fill="${m >= 0 ? '#0b5fd6' : '#e11d48'}">${AR[a]}</text><text x="${(x + .5) * cs}" y="${(y + .5) * cs + 16}" text-anchor="middle" font-size="12" fill="#334155">${Math.round(m * 10) / 10}</text>` } }));
+      if (path) h += `<polyline points="${path.map(([x, y]) => `${(x + .5) * cs},${(y + .5) * cs}`).join(' ')}" fill="none" stroke="#f59e0b" stroke-width="5" stroke-linecap="round" opacity=".8"/>`;
+      const p = pos || G.s; h += `<circle cx="${(p[0] + .5) * cs}" cy="${(p[1] + .5) * cs}" r="13" fill="#1d4ed8" stroke="#fff" stroke-width="3"/>`;
+      S.innerHTML = h; el.querySelector('.qge').textContent = eps0 };
+    const episode = rec => { let [x, y] = G.s, tr = [[x, y]], ret = 0;
+      for (let t = 0; t < (b.maxT || 60); t++) { const s = x + ',' + y, a = R() < ep ? Math.floor(R() * 4) : bestA(s), [nx, ny, r] = stepF(x, y, a), ns = nx + ',' + ny, tm = term(nx, ny);
+        q(s)[a] += al * (r + (tm ? 0 : ga * Math.max(...q(ns))) - q(s)[a]); ret += r; x = nx; y = ny; tr.push([x, y]); if (tm) break }
+      eps0++; return { tr, ret, end: G.c[y][x] } };
+    reset();
+    if (st.done[b.id]) fb(F, true, b.w || '');
+    const msg = r => `<li>الحلقة ${eps0}: ${r.tr.length - 1} خطوة، ${r.end === 'E' ? 'وصل إلى الهدف 🏁' : r.end === 'X' ? 'سقط في الحفرة ⚠' : 'لم يصل'} · مجموع المكافأة ${Math.round(r.ret)}</li>`;
+    el.querySelector('.q1').onclick = () => { if (busy) return; const r = episode(); log.insertAdjacentHTML('beforeend', msg(r)); let k = 0; busy = true; const f = () => { draw(r.tr[k], r.tr.slice(0, k + 1)); if (++k < r.tr.length) return setTimeout(f, 130); busy = false }; f() };
+    el.querySelector('.q20').onclick = () => { if (busy) return; let r; for (let i = 0; i < 20; i++) r = episode(); log.insertAdjacentHTML('beforeend', msg(r)); draw() };
+    el.querySelector('.rs').onclick = () => { if (!busy) { reset(); F.textContent = '' } };
+    el.querySelector('.qt').onclick = () => { if (busy) return; let [x, y] = G.s; const tr = [[x, y]], seen = new Set();
+      for (let t = 0; t < 40; t++) { const s = x + ',' + y; if (seen.has(s)) break; seen.add(s); const v = q(s), a = v.indexOf(Math.max(...v)), [nx, ny] = stepF(x, y, a); x = nx; y = ny; tr.push([x, y]); if (term(x, y)) break }
+      let k = 0; busy = true; const f = () => { draw(tr[k], tr.slice(0, k + 1)); if (++k < tr.length) return setTimeout(f, 160); busy = false;
+        const end = G.c[y][x]; if (end === 'E') { el.classList.add('done'); fb(F, true, (b.w || '') + ` وصل في ${tr.length - 1} خطوة بعد ${eps0} حلقة تعلّم.`); star(b.id) }
+        else fb(F, false, end === 'X' ? 'سقط في الحفرة! يحتاج حلقات تعلّم أكثر.' : eps0 ? 'لم يصل بعد: الأسهم لم تكتمل. درّبه حلقات أكثر.' : 'الروبوت لم يتعلّم شيئًا بعد! شغّل حلقات التعلّم أولًا.') }; f() };
+  },
+  evo(el, b) {
+    const F = el.querySelector('.fb'), P = el.querySelector('.evp'), log = el.querySelector('.evl'), CL = ['#0b5fd6', '#ea580c', '#16a34a', '#7c3aed', '#db2777', '#0891b2'];
+    let pop, gen, pick, R, over = false;
+    const cl = (v, a, z) => Math.max(a, Math.min(z, v)), mut = g => ({ s: cl(g.s + (R() < .7 ? (R() < .5 ? -10 : 10) : 0), 20, 100), k: cl(Math.round((g.k + (R() < .7 ? (R() < .5 ? -.2 : .2) : 0)) * 10) / 10, .2, 2) });
+    const reset = () => { R = rng6(b.seed || 9); pop = Array.from({ length: 6 }, () => ({ s: 20 + Math.floor(R() * 4) * 10, k: Math.round((.2 + Math.floor(R() * 10) * .2) * 10) / 10 })); gen = 1; pick = []; over = false; log.innerHTML = ''; F.textContent = ''; draw() };
+    const draw = () => { const pts = pop.map(g => evoPts(g.s, g.k)), bst = Math.max(...pts);
+      P.innerHTML = pop.map((g, i) => `<button class="evc ${pick.includes(i) ? 'sel' : ''}" data-i="${i}" style="--k:${CL[i]}"><b>الروبوت ${i + 1}</b><span>السرعة ${g.s}</span><span>المعامل ${g.k}</span><span class="evs"><i style="width:${pts[i]}%"></i></span><strong>${pts[i]} نقطة</strong></button>`).join('');
+      el.querySelector('.evg').textContent = gen; el.querySelector('.evb').textContent = bst; return bst };
+    reset(); if (st.done[b.id]) fb(F, true, b.w || '');
+    P.onclick = e => { const x = e.target.closest('.evc'); if (!x || over) return; const i = +x.dataset.i; pick = pick.includes(i) ? pick.filter(j => j !== i) : [...pick, i].slice(-2); draw() };
+    el.querySelector('.again').onclick = reset;
+    el.querySelector('.go').onclick = () => { if (over) { F.textContent = 'انتهت الأجيال. اضغط «ابدأ من جديد».'; return } if (pick.length < 2) { F.textContent = 'اختر أبوين أولًا.'; return }
+      const [a, c] = pick.map(i => pop[i]), pa = pick.map(i => evoPts(pop[i].s, pop[i].k));
+      pop = [a, c, mut({ s: a.s, k: c.k }), mut({ s: c.s, k: a.k }), mut({ s: R() < .5 ? a.s : c.s, k: R() < .5 ? a.k : c.k }), mut({ s: R() < .5 ? a.s : c.s, k: R() < .5 ? a.k : c.k })]; gen++; pick = [];
+      const bst = draw(); log.insertAdjacentHTML('beforeend', `<li>الجيل ${gen}: الأبوان (${pa.join(' و ')} نقطة) ← أفضل روبوت الآن ${bst} نقطة</li>`);
+      if (bst >= b.goal) { over = true; el.classList.add('done'); fb(F, true, (b.w || '') + ` وصلت إلى ${bst} نقطة في الجيل ${gen}.`); star(b.id) }
+      else if (gen >= b.gens) { over = true; fb(F, false, `انتهت ${b.gens} أجيال وأفضل نقاط ${bst}. هل اخترت دائمًا الأفضل أبوين؟ ابدأ من جديد.`) } else F.textContent = '' };
+  }
+});
+
+
+/* ---------- الصفحات ---------- */
+function cover() {
+  return `<div class="cover"><div><span class="kicker">${L.unit}</span><h1>${L.title}</h1><p class="meta">${L.grade} · ${L.n} · ${L.period}</p>
+  <h3>سأتعلم في هذا الدرس أن:</h3><ul class="goals">${L.goals.map(g => `<li>${g}</li>`).join('')}</ul>
+  <h3>كلمات الدرس</h3><div class="chips">${L.words.map(w => `<span class="chip">${w.t}</span>`).join('')}</div></div>
+  <div class="art">${art(L.art)}</div></div>`;
+}
+function end() {
+  const n = stars(), all = acts.length, pct = all ? n / all : 1;
+  const msg = pct === 1 ? 'رائع! أكملت كل أنشطة الدرس.' : pct >= .6 ? 'عمل جيد! ارجع للأنشطة التي لم تكملها.' : 'ارجع إلى الصفحات وأكمل الأنشطة لتحصل على الشارة.';
+  return `<div class="end"><svg class="badge" viewBox="0 0 120 120"><polygon points="60,4 108,32 108,88 60,116 12,88 12,32" fill="${pct === 1 ? 'var(--c)' : 'var(--line)'}"/><circle cx="60" cy="60" r="30" fill="${pct === 1 ? '#ffc928' : 'var(--soft)'}"/>${pct === 1 ? '<path d="M46 60l10 10 20-20" stroke="#0d1b2a" stroke-width="7" fill="none" stroke-linecap="round"/>' : ''}</svg>
+  <h2>${pct === 1 ? 'حصلت على شارة: ' + L.badge : 'شارة: ' + L.badge}</h2><div class="score">★ ${n} من ${all}</div><p style="margin-inline:auto">${msg}</p></div>
+  <h3>ملخص الدرس</h3><div class="blk fact">${L.summary}</div>
+  ${R.words({ items: L.words })}
+  ${R.think({ q: L.exit || 'ما أهم شيء تعلمته اليوم؟', title: 'بطاقة الخروج' }, 'exit')}
+  ${L.next ? `<p><a href="${L.next[0]}">الدرس التالي: ${L.next[1]} ←</a></p>` : ''}`;
+}
+function show(i, focus) {
+  i = Math.max(0, Math.min(pages.length - 1, i)); st.page = i; save();
+  const p = pages[i], el = $('#pg');
+  el.innerHTML = p.cover ? cover() : p.end ? end() : `<span class="kicker">${p.tag || 'صفحة ' + i}</span><h2>${p.title}</h2>` + (p.blocks || []).map((b, bi) => R[b.t](b, i + '-' + bi)).join('');
+  (p.blocks || []).forEach(b => { if (B[b.t]) B[b.t](el.querySelector(`[data-a="${b.id}"]`), b) });
+  el.querySelectorAll('textarea[data-note]').forEach(t => t.oninput = () => { st.notes[t.dataset.note] = t.value; save() });
+  $('#prev').disabled = i === 0; $('#next').textContent = i === pages.length - 1 ? 'إلى المكتبة' : 'التالي';
+  $('#pbar').style.width = (i / (pages.length - 1) * 100) + '%';
+  dots(); if (focus) { el.focus({ preventScroll: true }); window.scrollTo({ top: 0 }) }
+}
+function dots() {
+  $('#dots').innerHTML = pages.map((p, k) => { const as = (p.blocks || []).filter(b => b.id); const dn = as.length && as.every(b => st.done[b.id]);
+    return `<button class="${k === st.page ? 'on' : dn ? 'dn' : ''}" data-p="${k}" aria-label="صفحة ${k + 1}: ${p.title}"></button>` }).join('');
+}
+$('#dots').onclick = e => { const x = e.target.closest('[data-p]'); if (x) show(+x.dataset.p, 1) };
+$('#prev').onclick = () => show(st.page - 1, 1);
+$('#next').onclick = () => { if (st.page === pages.length - 1) location.href = 'index.html'; else show(st.page + 1, 1) };
+document.addEventListener('keydown', e => { if (e.target.closest('textarea,select,input')) return; if (e.key === 'ArrowLeft') show(st.page + 1, 1); if (e.key === 'ArrowRight') show(st.page - 1, 1) });
+stars(); show(st.page || 0);
+}
