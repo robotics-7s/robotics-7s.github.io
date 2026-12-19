@@ -319,3 +319,5 @@ select.ok{border-color:var(--ok)!important}select.no{border-color:var(--bad)!imp
 .tk[hidden]{display:none}
 .trw>div,.fsw>div{overflow-x:auto}
 @media(max-width:600px){.trd,.fst{font-size:13px}.trd th,.trd td,.fst th,.fst td{padding:3px 4px}}
+
+.tf .bt{display:flex;flex-shrink:0;width:auto;min-height:0;border:0;background:none;padding:0;border-radius:0}

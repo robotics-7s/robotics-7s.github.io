@@ -348,3 +348,5 @@ select.ok{border-color:var(--ok)!important}select.no{border-color:var(--bad)!imp
 .kq .ald{color:var(--mut);font-size:15px}
 .mzw .tg{font-weight:700;margin:6px 0}
 .mzw>div{overflow-x:auto}
+
+.tf .bt{display:flex;flex-shrink:0;width:auto;min-height:0;border:0;background:none;padding:0;border-radius:0}
